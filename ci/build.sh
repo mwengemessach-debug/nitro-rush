@@ -22,9 +22,17 @@ wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_
 mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
 unzip -o -q Godot_v4.3-stable_export_templates.tpz -d /tmp/templates
 cp /tmp/templates/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+# Godot looks for templates under VERSION_FULL_CONFIG, which on official builds
+# can be "4.3.stable" or "4.3.stable.official" depending on how it was compiled.
+# Install both so the export can never miss them.
+TPLDIR="$HOME/.local/share/godot/export_templates"
+mkdir -p "$TPLDIR/4.3.stable.official"
+cp -f "$TPLDIR/4.3.stable/"* "$TPLDIR/4.3.stable.official/" 2>/dev/null || true
 echo "installed templates:"
-ls -la "$HOME/.local/share/godot/export_templates/4.3.stable/" | head -20
-ls "$HOME/.local/share/godot" 
+ls "$TPLDIR"
+for d in 4.3.stable 4.3.stable.official; do
+  echo "  $d/android_debug.apk: $([ -f "$TPLDIR/$d/android_debug.apk" ] && echo yes || echo NO)"
+done
 
 echo "=== [4/7] Debug keystore ==="
 mkdir -p ci
