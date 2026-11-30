@@ -28,6 +28,8 @@ ls "$HOME/.local/share/godot"
 
 echo "=== [4/7] Debug keystore ==="
 mkdir -p ci
+# Always start from a clean keystore so re-runs never fail on a stale alias.
+rm -f ci/debug.keystore
 keytool -genkeypair -keystore "$PWD/ci/debug.keystore" -alias androiddebugkey \
   -storepass android -keypass android -keyalg RSA -keysize 2048 \
   -validity 10000 -dname "CN=Android Debug,O=Android,C=US"

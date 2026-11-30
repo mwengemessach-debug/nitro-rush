@@ -5,3 +5,4 @@ export_presets.cfg
 builds/
 # generated at build time by ci/build.sh
 scripts/main.gd
+ci/debug.keystore
