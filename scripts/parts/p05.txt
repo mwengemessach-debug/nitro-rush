@@ -1,0 +1,117 @@
+
+# ============================================================
+#  Car builder (forward = +Z: headlights +Z, tail/flames -Z)
+# ============================================================
+const CAR_COLORS := [
+	Color(0.95, 0.15, 0.2),
+	Color(0.2, 0.6, 1.0),
+	Color(1.0, 0.75, 0.1),
+	Color(0.3, 0.95, 0.4),
+	Color(0.8, 0.25, 0.9),
+]
+
+func make_car(color: Color) -> Node3D:
+	var root := Node3D.new()
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = color
+	body_mat.metallic = 0.6
+	body_mat.roughness = 0.35
+	var body := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.9, 0.55, 4.2)
+	bm.material = body_mat
+	body.mesh = bm
+	body.position = Vector3(0, 0.55, 0)
+	root.add_child(body)
+	var cabin := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(1.5, 0.45, 1.8)
+	var cm_mat := StandardMaterial3D.new()
+	cm_mat.albedo_color = Color(0.05, 0.07, 0.12)
+	cm_mat.metallic = 0.8
+	cm_mat.roughness = 0.2
+	cm.material = cm_mat
+	cabin.mesh = cm
+	cabin.position = Vector3(0, 0.95, 0.2)
+	root.add_child(cabin)
+	var sp := MeshInstance3D.new()
+	var spm := BoxMesh.new()
+	spm.size = Vector3(1.8, 0.1, 0.45)
+	spm.material = body_mat
+	sp.mesh = spm
+	sp.position = Vector3(0, 1.0, 2.0)
+	root.add_child(sp)
+	var sp_post := MeshInstance3D.new()
+	var sp_pm := BoxMesh.new()
+	sp_pm.size = Vector3(1.4, 0.3, 0.12)
+	var sp_pmat := StandardMaterial3D.new()
+	sp_pmat.albedo_color = Color(0.1, 0.1, 0.1)
+	sp_pmat.roughness = 0.5
+	sp_pm.material = sp_pmat
+	sp_post.mesh = sp_pm
+	sp_post.position = Vector3(0, 0.85, 2.0)
+	root.add_child(sp_post)
+	var light_mat := StandardMaterial3D.new()
+	light_mat.albedo_color = Color(1.0, 0.95, 0.8)
+	light_mat.emission_enabled = true
+	light_mat.emission = Color(1.0, 0.95, 0.75)
+	light_mat.emission_energy_multiplier = 1.5
+	for sx in [-0.6, 0.6]:
+		var hl := MeshInstance3D.new()
+		var hm := BoxMesh.new()
+		hm.size = Vector3(0.35, 0.12, 0.08)
+		hm.material = light_mat
+		hl.mesh = hm
+		hl.position = Vector3(sx, 0.6, 2.12)
+		root.add_child(hl)
+	var tail_mat := StandardMaterial3D.new()
+	tail_mat.albedo_color = Color(1, 0.1, 0.05)
+	tail_mat.emission_enabled = true
+	tail_mat.emission = Color(1.0, 0.05, 0.0)
+	tail_mat.emission_energy_multiplier = 1.8
+	for sx in [-0.6, 0.2, 0.6]:
+		var tl := MeshInstance3D.new()
+		var tm := BoxMesh.new()
+		tm.size = Vector3(0.3, 0.1, 0.08)
+		tm.material = tail_mat
+		tl.mesh = tm
+		tl.position = Vector3(sx, 0.65, -2.12)
+		root.add_child(tl)
+	var wheel_mesh := CylinderMesh.new()
+	wheel_mesh.top_radius = 0.38
+	wheel_mesh.bottom_radius = 0.38
+	wheel_mesh.height = 0.3
+	var wheel_mat := StandardMaterial3D.new()
+	wheel_mat.albedo_color = Color(0.06, 0.06, 0.06)
+	wheel_mat.roughness = 0.9
+	wheel_mesh.material = wheel_mat
+	for i in 4:
+		var w := MeshInstance3D.new()
+		w.mesh = wheel_mesh
+		var fx := -0.95 if i % 2 == 0 else 0.95
+		var fz := 1.4 if i < 2 else -1.4
+		w.position = Vector3(fx, 0.38, fz)
+		w.rotation_degrees.z = 90.0
+		root.add_child(w)
+		if i < 2:
+			w.set_meta("front", true)
+	var flame_mat := StandardMaterial3D.new()
+	flame_mat.albedo_color = Color(0.4, 0.8, 1.0)
+	flame_mat.emission_enabled = true
+	flame_mat.emission = Color(0.3, 0.7, 1.0)
+	flame_mat.emission_energy_multiplier = 3.0
+	for sx in [-0.5, 0.5]:
+		var fl := MeshInstance3D.new()
+		var fm := CylinderMesh.new()
+		fm.top_radius = 0.1
+		fm.bottom_radius = 0.22
+		fm.height = 1.4
+		fm.material = flame_mat
+		fl.mesh = fm
+		fl.rotation_degrees.x = 90.0
+		fl.position = Vector3(sx, 0.4, -2.9)
+		fl.visible = false
+		root.add_child(fl)
+		var key := "flame_l" if sx < 0 else "flame_r"
+		root.set_meta(key, fl)
+	return root

@@ -1,0 +1,44 @@
+
+# ============================================================
+#  Start gantry
+# ============================================================
+func build_start_line() -> void:
+	var r := right_of(0)
+	var p: Vector3 = track_pts[0]
+	var yaw := atan2(-r.z, r.x)
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(1.0, 9.0, 1.0)
+	var pm := StandardMaterial3D.new()
+	pm.albedo_color = Color(0.1, 0.1, 0.12)
+	post_mesh.material = pm
+	for s in [-1.0, 1.0]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = post_mesh
+		mi.position = p + r * s * (ROAD_HALF + 0.8) + Vector3(0, 4.5, 0)
+		add_child(mi)
+	var beam := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(ROAD_HALF * 2.0 + 4.0, 1.0, 1.2)
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = Color(0.9, 0.2, 0.5)
+	bmat.emission_enabled = true
+	bmat.emission = Color(1.0, 0.15, 0.6)
+	bmat.emission_energy_multiplier = 2.0
+	bm.material = bmat
+	beam.mesh = bm
+	beam.position = p + Vector3(0, 9.0, 0)
+	beam.rotation.y = yaw
+	add_child(beam)
+	var strip := MeshInstance3D.new()
+	var sm := BoxMesh.new()
+	sm.size = Vector3(ROAD_HALF * 2.0, 0.04, 1.6)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(1, 1, 1)
+	smat.emission_enabled = true
+	smat.emission = Color(1, 1, 1)
+	smat.emission_energy_multiplier = 0.8
+	sm.material = smat
+	strip.mesh = sm
+	strip.position = p + Vector3(0, 0.03, 0)
+	strip.rotation.y = yaw
+	add_child(strip)

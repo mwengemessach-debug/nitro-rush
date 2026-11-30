@@ -1,0 +1,47 @@
+
+func build_cars() -> void:
+	for c in cars:
+		if is_instance_valid(c.node):
+			c.node.queue_free()
+	cars.clear()
+	for k in RIVAL_COUNT + 1:
+		var cs := CarState.new()
+		cs.is_player = (k == 0)
+		cs.color = CAR_COLORS[k % CAR_COLORS.size()]
+		cs.cname = "YOU" if cs.is_player else "RIVAL %d" % k
+		cs.node = make_car(cs.color)
+		add_child(cs.node)
+		cs.flame_l = cs.node.get_meta("flame_l")
+		cs.flame_r = cs.node.get_meta("flame_r")
+		var row := k / 2
+		var col := k % 2
+		var back := float(row) * 7.0 + 3.0
+		var idx := index_at_distance(track_len - back)
+		var lat := (0.5 if col == 0 else -0.5) * 5.0
+		cs.pos = track_pts[idx] + right_of(idx) * lat
+		cs.heading = atan2(track_tan[idx].x, track_tan[idx].z)
+		cs.seg = idx
+		cs.lap = 0
+		cs.prog = fposmod(cum[idx] - track_len, track_len)
+		cs.prev_prog = cs.prog
+		cs.ai_speed = randf_range(0.90, 1.02) * MAX_SPEED * 0.92
+		cs.ai_offset = randf_range(-ROAD_HALF * 0.55, ROAD_HALF * 0.55)
+		cars.append(cs)
+		if cs.is_player:
+			player = cs
+	update_all_visuals()
+
+func index_at_distance(d: float) -> int:
+	var d2 := fposmod(d, track_len)
+	var lo := 0
+	var hi := n_pts - 1
+	while lo < hi:
+		var mid := (lo + hi + 1) / 2
+		if cum[mid] <= d2:
+			lo = mid
+		else:
+			hi = mid - 1
+	return lo
+
+func point_at_distance(d: float) -> Vector3:
+	return track_pts[index_at_distance(d)]
