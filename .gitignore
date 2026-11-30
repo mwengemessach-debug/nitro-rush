@@ -1,6 +1,7 @@
+# Godot
 .godot/
+*.import
+export_presets.cfg
 builds/
-*.apk
-debug.keystore
-import.log
-export.log
+# generated at build time by ci/build.sh
+scripts/main.gd

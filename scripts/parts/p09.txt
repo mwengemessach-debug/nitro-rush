@@ -1,13 +1,13 @@
 
-	title_lbl = make_label("NITRO RUSH", 72, Color(0.3, 0.9, 1.0))
+	title_lbl = make_label("NITRO RUSH", 74, Color(1.0, 0.78, 0.16))
 	title_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	title_lbl.position.y = 140
 	add_child(title_lbl)
-	sub_lbl = make_label("Drift to charge nitro  •  Boost past rivals", 22, Color(1, 1, 1, 0.85))
+	sub_lbl = make_label("K A M P A L A", 30, Color(0.25, 0.95, 0.72))
 	sub_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	sub_lbl.position.y = 220
 	add_child(sub_lbl)
-	hint_lbl = make_label("Press SPACE or tap the screen to race", 26, Color(1, 0.4, 0.6))
+	hint_lbl = make_label("The fastest way out of Katwe is sideways", 22, Color(1, 1, 1, 0.80))
 	hint_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	hint_lbl.position.y = 330
 	add_child(hint_lbl)
@@ -42,6 +42,8 @@
 	add_child(time_lbl)
 
 func hud_paint(c: Control) -> void:
+	draw_story_banner(c, get_process_delta_time())
+	draw_dialogue(c)
 	if state == GState.RACE or state == GState.COUNTDOWN:
 		draw_touch_buttons(c)
 		if player != null:

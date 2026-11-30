@@ -12,6 +12,8 @@ func right_of(i: int) -> Vector3:
 	return Vector3(-t.z, 0.0, t.x).normalized()
 
 func build_track() -> void:
+	var _dw: float = float(current_district()["width"])
+	ROAD_HALF = 10.0 * _dw
 	var radii := [150.0, 178.0, 138.0, 190.0, 152.0, 128.0, 168.0, 146.0, 162.0, 132.0, 182.0, 150.0]
 	var n := radii.size()
 	var ctrl: Array[Vector2] = []

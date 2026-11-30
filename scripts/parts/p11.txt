@@ -3,6 +3,19 @@
 #  Input
 # ============================================================
 func _input(event: InputEvent) -> void:
+	# dialogue takes priority over every other input
+	if dialogue_active:
+		var tapped := false
+		if event is InputEventKey and event.pressed and not event.echo:
+			tapped = true
+		elif event is InputEventMouseButton and event.pressed:
+			tapped = true
+		elif event is InputEventScreenTouch and event.pressed:
+			tapped = true
+		if tapped:
+			advance_dialogue()
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_ESCAPE:
@@ -12,7 +25,7 @@ func _input(event: InputEvent) -> void:
 					get_tree().paused = paused
 			KEY_SPACE:
 				if state == GState.MENU:
-					start_race()
+					begin_story()
 				elif state == GState.FINISH:
 					restart()
 			KEY_ENTER, KEY_R:
@@ -20,7 +33,7 @@ func _input(event: InputEvent) -> void:
 					restart()
 	if event is InputEventMouseButton and event.pressed:
 		if state == GState.MENU:
-			start_race()
+			begin_story()
 		elif state == GState.FINISH:
 			restart()
 	if event is InputEventScreenTouch:

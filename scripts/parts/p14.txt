@@ -1,7 +1,12 @@
 
+## Shortest signed angle from b to a, wrapped into [-PI, PI].
+func angle_diff(a: float, b: float) -> float:
+	return wrapf(a - b, -PI, PI)
+
+
 func step_ai(c: CarState, delta: float) -> void:
 	var gap: float = player.prog - c.prog
-	var bias := clamp(gap / 60.0, -0.12, 0.18)
+	var bias: float = clampf(gap / 60.0, -0.12, 0.18)
 	var target: float = c.ai_speed * (1.0 + bias)
 	c.speed = move_toward(c.speed, target, 18.0 * delta)
 	var look_d: float = clamp(c.speed * 0.55, 8.0, 60.0)
@@ -9,7 +14,7 @@ func step_ai(c: CarState, delta: float) -> void:
 	var idx := index_at_distance(c.prog + look_d)
 	pt += right_of(idx) * c.ai_offset
 	var want := atan2(pt.x - c.pos.x, pt.z - c.pos.z)
-	var diff := angle_diff(want, c.heading)
+	var diff: float = angle_diff(want, c.heading)
 	c.heading += clamp(diff, -2.2 * delta, 2.2 * delta)
 	advance(c, delta, false)
 
@@ -28,7 +33,12 @@ func advance(c: CarState, delta: float, boosting: bool) -> void:
 	c.prev_prog = c.prog
 	c.prog = fposmod(c.prog + c.speed * delta, track_len)
 	if c.prev_prog > track_len * 0.75 and c.prog < track_len * 0.25:
-		on_lap(c)
+		# The grid sits behind the start line, so the first crossing only
+		# *starts* the race. Without this every car was handed a free lap.
+		if not c.lap_armed:
+			c.lap_armed = true
+		else:
+			on_lap(c)
 	if boosting and c.is_player:
 		c.smoke_t -= delta
 		if c.smoke_t <= 0.0:
@@ -62,6 +72,8 @@ func check_finish_order() -> void:
 
 func finish_player() -> void:
 	state = GState.FINISH
+	play_action("res://assets/sfx/reward.wav", -5.0)
+	after_finish(finish_rank == 1)
 	state_t = 0.0
 	var names := ["1st", "2nd", "3rd", "4th", "5th"]
 	var txt := "%s PLACE!" % names[clamp(finish_rank - 1, 0, 4)]
@@ -77,15 +89,19 @@ func finish_player() -> void:
 #  Camera
 # ============================================================
 func orbit_camera_menu(delta: float) -> void:
+	if cam_override:
+		return
 	var a := menu_t * 0.15
 	var c0 := track_pts[0]
 	cam.position = Vector3(c0.x + cos(a) * 70.0, 34.0, c0.z + sin(a) * 70.0)
 	cam.look_at(c0, Vector3.UP)
 
 func follow_camera(delta: float, fixed: bool) -> void:
+	if cam_override:
+		return
 	if player == null:
 		return
-	var target_fov := 68.0 + clamp(player.speed / MAX_SPEED, 0.0, 1.5) * 10.0
+	var target_fov: float = 68.0 + clampf(player.speed / MAX_SPEED, 0.0, 1.5) * 10.0
 	if nitro_held() and player.nitro > 0.0:
 		target_fov += 12.0
 	cam.fov = lerpf(cam.fov, target_fov, delta * 5.0)
@@ -144,7 +160,7 @@ func step_puffs(delta: float) -> void:
 			n.queue_free()
 			dead.append(p)
 		else:
-			var k := 1.0 - p["life"] / 0.5
+			var k: float = 1.0 - float(p["life"]) / 0.5
 			n.scale = Vector3.ONE * (1.0 + k * 2.0)
 			var mat: StandardMaterial3D = n.get_active_material(0)
 			if mat != null:

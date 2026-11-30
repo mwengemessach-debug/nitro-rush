@@ -8,7 +8,7 @@ func build_cars() -> void:
 		var cs := CarState.new()
 		cs.is_player = (k == 0)
 		cs.color = CAR_COLORS[k % CAR_COLORS.size()]
-		cs.cname = "YOU" if cs.is_player else "RIVAL %d" % k
+		cs.cname = "YOU" if cs.is_player else RIVAL_NAMES[(k - 1) % RIVAL_NAMES.size()]
 		cs.node = make_car(cs.color)
 		add_child(cs.node)
 		cs.flame_l = cs.node.get_meta("flame_l")
@@ -24,7 +24,9 @@ func build_cars() -> void:
 		cs.lap = 0
 		cs.prog = fposmod(cum[idx] - track_len, track_len)
 		cs.prev_prog = cs.prog
-		cs.ai_speed = randf_range(0.90, 1.02) * MAX_SPEED * 0.92
+		# difficulty curve: later chapters get faster rivals
+		var chapter_push: float = 0.88 + float(chapter_index) * 0.017
+		cs.ai_speed = randf_range(0.94, 1.04) * MAX_SPEED * chapter_push
 		cs.ai_offset = randf_range(-ROAD_HALF * 0.55, ROAD_HALF * 0.55)
 		cars.append(cs)
 		if cs.is_player:

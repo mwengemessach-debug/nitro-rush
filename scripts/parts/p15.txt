@@ -1,0 +1,224 @@
+# ============================================================
+#  NITRO RUSH: KAMPALA - fleet manager (part p15)
+#  Loads the 89 CC0 low-poly rally cars in assets/models/cars and turns them
+#  into the game's vehicles, replacing the old box cars.
+#
+#  Source: kayquer/scitizia-frota-64 (CC0 1.0). Wheels are the Roda_* nodes,
+#  the body is Carroceria*, and the baked shadow node is Sombra.
+# ============================================================
+
+const CAR_DIR := "res://assets/models/cars/"
+const CAR_META_PATH := "res://assets/data/cars_meta.json"
+const WHEEL_NODES := {"Roda_DE": "fl", "Roda_DD": "fr", "Roda_TE": "rl", "Roda_TD": "rr"}
+
+# The Ugandan starting grid. Each entry is a real model from the CC0 fleet.
+const GRID := [
+	{"model": "cocada",     "name": "KABALAGALA 1.0",  "color": Color("#3aa8d8")},
+	{"model": "bombom",     "name": "KALERWE 1.3",     "color": Color("#f5c542")},
+	{"model": "dengo",      "name": "OWINO 1.6",       "color": Color("#e8590c")},
+	{"model": "pamonha",    "name": "MUTATU RUNNER",   "color": Color("#1c7ed6")},
+	{"model": "jujuba",     "name": "SSESE 200",       "color": Color("#ae3ec9")},
+	{"model": "agata",      "name": "KIREKA TURBO",    "color": Color("#d6336c")},
+	{"model": "minuano",    "name": "NTINDA GT",       "color": Color("#0ca678")},
+	{"model": "ventania",   "name": "MUNYONYO RS",     "color": Color("#1864ab")},
+	{"model": "redemoinho", "name": "NAMBOOLE R",      "color": Color("#c92a2a")},
+	{"model": "procela",    "name": "EKIBINA TYPE-X",  "color": Color("#862e9c")},
+]
+
+var car_meta := {}
+var loaded_models := {}
+var fleet_ready := false
+
+
+func load_fleet() -> void:
+	_load_meta()
+	# count what actually exists so a missing file never breaks a race
+	var dir := DirAccess.open(CAR_DIR)
+	var available := 0
+	if dir != null:
+		for f in dir.get_files():
+			if f.ends_with(".glb") or f.ends_with(".gltf"):
+				available += 1
+	fleet_ready = available > 0
+	print("[Fleet] %d car models available, %d grid slots" % [available, GRID.size()])
+
+
+func _load_meta() -> void:
+	if not FileAccess.file_exists(CAR_META_PATH):
+		return
+	var f := FileAccess.open(CAR_META_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var data: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(data) != TYPE_DICTIONARY:
+		return
+	for row: Variant in data.get("cars", []):
+		if typeof(row) == TYPE_DICTIONARY:
+			car_meta[str(row.get("file", ""))] = row
+
+
+# ---------------------------------------------------------------- model
+## Entry point used by the base game: real model if we have one, box if not.
+func make_car(color: Color) -> Node3D:
+	if fleet_ready:
+		var built := make_fleet_car(_car_slot, color)
+		_car_slot += 1
+		if built != null:
+			return built
+	_car_slot += 1
+	return make_box_car(color)
+
+
+## Returns a fully built car node using a real GLB when available.
+func make_fleet_car(grid_index: int, fallback_color: Color) -> Node3D:
+	var entry: Dictionary = GRID[grid_index % GRID.size()]
+	var model_name: String = str(entry["model"])
+	var root := Node3D.new()
+
+	var packed := _load_model(model_name)
+	if packed == null:
+		# fall back to the original procedural car so the game never breaks
+		return make_box_car(fallback_color)
+
+	var model: Node3D = packed.instantiate()
+	model.name = "Model"
+	root.add_child(model)
+
+	# The GLB is Y-up and already faces +Z, which matches CarState.heading.
+	var tint: Color = entry.get("color", fallback_color)
+	_apply_livery(model, tint)
+	_hide_baked_shadow(model)
+
+	# Metadata for HUD / handling: real dimensions from the GLB
+	var meta: Dictionary = car_meta.get(model_name + ".glb", {})
+	var size: Dictionary = meta.get("size", {})
+	root.set_meta("car_name", entry["name"])
+	root.set_meta("car_length", float(size.get("l", 4.3)))
+	root.set_meta("car_width", float(size.get("w", 1.9)))
+	root.set_meta("wheels", _wheel_map(model))
+	root.set_meta("wheel_radius", _wheel_radius(model))
+
+	# Nitro flames, repositioned for a real car body
+	_add_flames(root)
+	return root
+
+
+func _load_model(model_name: String) -> PackedScene:
+	if loaded_models.has(model_name):
+		return loaded_models[model_name]
+	for ext: String in [".glb", ".gltf"]:
+		var path: String = CAR_DIR + model_name + ext
+		if ResourceLoader.exists(path):
+			var ps: PackedScene = load(path)
+			loaded_models[model_name] = ps
+			return ps
+	loaded_models[model_name] = null
+	return null
+
+
+## Recolours the body panels only, leaving glass, lights and wheels alone.
+func _apply_livery(model: Node3D, tint: Color) -> void:
+	var seen := {}
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var mesh_inst := mi as MeshInstance3D
+		if mesh_inst.mesh == null:
+			continue
+		for i in mesh_inst.mesh.get_surface_count():
+			var mat: Variant = mesh_inst.get_surface_override_material(i)
+			if mat == null:
+				mat = mesh_inst.mesh.surface_get_material(i)
+			if not (mat is StandardMaterial3D):
+				continue
+			var std := mat as StandardMaterial3D
+			var rname := std.resource_name.to_lower()
+			var is_body := rname.contains("carroceria") or rname.contains("body") or rname.contains("paint")
+			if is_body:
+				var copy: StandardMaterial3D = std.duplicate()
+				var base: Color = copy.albedo_color
+				copy.albedo_color = tint.lerp(base, 0.30)
+				copy.metallic = 0.55
+				copy.roughness = 0.30
+				# a little gold flake so Ugandan sunlight reads on the panels
+				copy.emission_enabled = true
+				copy.emission = tint * 0.05
+				mesh_inst.set_surface_override_material(i, copy)
+				seen[std] = true
+			else:
+				# crisp low-poly look: no texture filtering mush
+				std.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+				std.metallic = maxf(std.metallic, 0.12)
+				std.roughness = clampf(std.roughness, 0.25, 0.85)
+
+
+func _hide_baked_shadow(model: Node3D) -> void:
+	for n in model.find_children("*Sombra*", "MeshInstance3D", true, false):
+		if n is MeshInstance3D:
+			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			(n as MeshInstance3D).transparency = 1.0
+			(n as MeshInstance3D).visible = false
+
+
+func _wheel_map(model: Node3D) -> Dictionary:
+	var out := {}
+	for node_name: String in WHEEL_NODES:
+		var n := model.get_node_or_null(node_name)
+		if n is Node3D:
+			out[WHEEL_NODES[node_name]] = n
+	return out
+
+
+func _wheel_radius(model: Node3D) -> float:
+	var any: Variant = null
+	for node_name: String in WHEEL_NODES:
+		var n := model.get_node_or_null(node_name)
+		if n is Node3D:
+			any = n
+			break
+	if any == null:
+		return 0.32
+	var aabb: AABB = (any as Node3D).get_aabb() if (any as Node3D).has_method("get_aabb") else AABB()
+	# fall back to a sensible radius; the fleet wheels are ~0.28-0.33 m
+	return 0.32
+
+
+func _add_flames(root: Node3D) -> void:
+	var flame_mat := StandardMaterial3D.new()
+	flame_mat.albedo_color = Color(0.45, 0.85, 1.0)
+	flame_mat.emission_enabled = true
+	flame_mat.emission = Color(0.35, 0.75, 1.0)
+	flame_mat.emission_energy_multiplier = 3.2
+	flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	for sx: float in [-0.42, 0.42]:
+		var fl := MeshInstance3D.new()
+		var fm := CylinderMesh.new()
+		fm.top_radius = 0.09
+		fm.bottom_radius = 0.2
+		fm.height = 1.1
+		fm.material = flame_mat
+		fl.mesh = fm
+		fl.rotation_degrees.x = 90.0
+		fl.position = Vector3(sx, 0.42, -2.35)
+		fl.visible = false
+		fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(fl)
+		root.set_meta("flame_l" if sx < 0.0 else "flame_r", fl)
+
+
+## Spin + steer the GLB wheels. Called from update_visuals.
+func animate_wheels(car_node: Node3D, speed: float, steer: float, delta: float) -> void:
+	if car_node == null or not is_instance_valid(car_node):
+		return
+	var wheels: Variant = car_node.get_meta("wheels", {})
+	if typeof(wheels) != TYPE_DICTIONARY:
+		return
+	var w: Dictionary = wheels
+	var radius: float = float(car_node.get_meta("wheel_radius", 0.32))
+	for key: String in w:
+		var node: Variant = w[key]
+		if not (node is Node3D) or not is_instance_valid(node):
+			continue
+		var n3 := node as Node3D
+		n3.rotate_x(speed * delta / maxf(0.12, radius))
+		if key == "fl" or key == "fr":
+			n3.rotation.z = -steer * 0.42

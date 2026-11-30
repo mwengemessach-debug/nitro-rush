@@ -10,7 +10,7 @@ const CAR_COLORS := [
 	Color(0.8, 0.25, 0.9),
 ]
 
-func make_car(color: Color) -> Node3D:
+func make_box_car(color: Color) -> Node3D:
 	var root := Node3D.new()
 	var body_mat := StandardMaterial3D.new()
 	body_mat.albedo_color = color

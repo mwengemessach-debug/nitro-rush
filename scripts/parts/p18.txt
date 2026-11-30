@@ -1,0 +1,131 @@
+# ============================================================
+#  NITRO RUSH: KAMPALA - world dressing (part p18)
+#  Uses the CC0 low-poly city kit to turn the bare ground into a Ugandan
+#  street: homes, shops, trees, street lamps, power poles and market clutter
+#  scattered along both sides of the circuit.
+#
+#  Source: kayquer/kit-cidade-lowpoly (CC0 1.0), 129 GLB models.
+# ============================================================
+
+const CITY_KIT := "res://assets/models/city/"
+const DRESS_BUDGET := 150
+
+# how many of each category, and how far back from the road they sit
+const DRESS_PLAN := [
+	{"dir": "residencial", "count": 40, "near": 12.5, "far": 26.0},
+	{"dir": "comercial",   "count": 28, "near": 12.0, "far": 24.0},
+	{"dir": "vegetacao",   "count": 46, "near": 10.5, "far": 26.0},
+	{"dir": "mobiliario",  "count": 26, "near": 10.0, "far": 16.0},
+	{"dir": "publicos",    "count": 12, "near": 14.0, "far": 28.0},
+	{"dir": "energia",     "count": 12, "near": 13.0, "far": 24.0},
+	{"dir": "industrial",  "count": 10, "near": 16.0, "far": 32.0},
+]
+
+var world_dressing: Node3D = null
+var _kit_cache := {}
+
+
+func _kit_models(dir_name: String) -> Array:
+	if _kit_cache.has(dir_name):
+		return _kit_cache[dir_name]
+	var out: Array = []
+	var path := CITY_KIT + dir_name
+	var da := DirAccess.open(path)
+	if da != null:
+		for f in da.get_files():
+			if f.ends_with(".glb"):
+				var full := path + "/" + f
+				if ResourceLoader.exists(full):
+					out.append(full)
+	_kit_cache[dir_name] = out
+	return out
+
+
+## Scatters the city kit along the racing line. Safe to call more than once.
+func dress_city() -> void:
+	if world_dressing != null and is_instance_valid(world_dressing):
+		world_dressing.queue_free()
+	world_dressing = Node3D.new()
+	world_dressing.name = "KampalaCity"
+	add_child(world_dressing)
+
+	var placed := 0
+	for plan: Dictionary in DRESS_PLAN:
+		var models := _kit_models(str(plan["dir"]))
+		if models.is_empty():
+			continue
+		var budget := int(plan["count"])
+		for i in budget:
+			# random position along the whole lap
+			var d := randf() * track_len
+			var idx := index_at_distance(d)
+			var base: Vector3 = track_pts[idx]
+			var tangent: Vector3 = track_tan[idx]
+			var side := 1.0 if randf() < 0.5 else -1.0
+			var right := Vector3(-tangent.z, 0.0, tangent.x)
+			var near: float = maxf(float(plan["near"]), ROAD_HALF + 3.0)
+			var offset := randf_range(near, maxf(near + 1.0, float(plan["far"])))
+			var pos := base + right * offset * side
+
+			var packed: PackedScene = load(models[randi() % models.size()])
+			if packed == null:
+				continue
+			var inst: Node3D = packed.instantiate()
+			# face the road, with a little natural misalignment
+			var yaw := atan2(tangent.x, tangent.z)
+			inst.rotation.y = yaw + (PI if side > 0.0 else 0.0) + randf_range(-0.3, 0.3)
+			# the kit is authored on a ~2 m module grid, so scale it up to
+			# real-world size (a house should read as ~8 m wide)
+			var s := randf_range(3.8, 5.4)
+			inst.scale = Vector3(s, s, s)
+			inst.position = pos
+			# keep buildings out of the racing surface
+			world_dressing.add_child(inst)
+			placed += 1
+	print("[Kampala] dressed the district with %d city pieces" % placed)
+
+
+## A gradient sky instead of the flat background colour.
+func upgrade_sky() -> void:
+	var d := current_district()
+	for child in get_children():
+		if child is WorldEnvironment:
+			var we := child as WorldEnvironment
+			if we.environment == null:
+				continue
+			var env := we.environment
+			env.background_mode = Environment.BG_SKY
+			var sky := Sky.new()
+			var mat := ProceduralSkyMaterial.new()
+			mat.sky_top_color = d["sky"]
+			mat.sky_horizon_color = d["horizon"]
+			mat.ground_bottom_color = d["road"]
+			mat.ground_horizon_color = d["horizon"]
+			mat.sky_energy_multiplier = 1.0
+			mat.sun_angle_max = 24.0
+			mat.sun_curve = 0.12
+			sky.sky_material = mat
+			env.sky = sky
+			env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+			env.ambient_light_sky_contribution = 0.55
+			env.ambient_light_color = d["ambient"]
+			env.ambient_light_energy = 1.0
+			env.fog_enabled = true
+			env.fog_light_color = d["horizon"]
+			env.fog_density = 0.0009
+			env.fog_sky_affect = 0.25
+
+
+## Ground colour per district so the world under the road is not generic brown.
+func repaint_ground() -> void:
+	var d := current_district()
+	var ground_col: Color = d["road"] * 1.35
+	ground_col.a = 1.0
+	for child in get_children():
+		if child is MeshInstance3D and child.name == "":
+			var mi := child as MeshInstance3D
+			if mi.mesh is PlaneMesh and (mi.mesh as PlaneMesh).size.x >= 1000.0:
+				var mat := StandardMaterial3D.new()
+				mat.albedo_color = ground_col.darkened(0.35)
+				mat.roughness = 1.0
+				mi.material_override = mat

@@ -1,0 +1,231 @@
+# ============================================================
+#  NITRO RUSH: KAMPALA - story and career data (part p16)
+#  Every chapter, rivalry, district and line of dialogue lives here so the
+#  narrative and the racing are driven by the same table.
+# ============================================================
+
+const STORY := {
+	"title": "NITRO RUSH: KAMPALA",
+	"tagline": "The fastest way out of Katwe is sideways.",
+	"chapters": [
+		{
+			"id": "ch1", "district": "katwe",
+			"title": "KATWE DAWN",
+			"subtitle": "Rent is due. Bravo's car is still here.",
+			"rival": "NABBIE ATIM",
+			"rival_car": 1,
+			"objective": "Win the backstreet race behind the welding sheds",
+			"intro": [
+				["SSALONGO", "Mose. Mose, wake up. The landlord has taken the welder."],
+				["MOSE", "He has taken what?"],
+				["SSALONGO", "The welder. And on Saturday he says he takes the ramp too."],
+				["MOSE", "Then we pay him. We find the money and we pay him."],
+				["SSALONGO", "With what? Three cars in this yard and none of them ours."],
+				["MOSE", "There is Bravo's hatchback."],
+				["SSALONGO", "No. Not that one. Your brother went out on that engine and he did not come back on it."],
+				["MOSE", "He also used to say the fastest way out of Katwe was sideways."],
+				["SSALONGO", "...He did say that. Every single day he said that."],
+				["MOSE", "There is a race tonight behind the sheds. Twelve thousand to the winner."],
+			],
+			"outro": [
+				["NABBIE", "Not bad for a dead man's car."],
+				["MOSE", "Say that again and I will not be polite about it."],
+				["NABBIE", "Relax. I meant the engine. Bravo built that engine for me once."],
+				["MOSE", "You knew my brother."],
+				["NABBIE", "Everybody knew Bravo. That was the whole problem. Come to Owino tomorrow, carry something for me, bring money for fuel."],
+			],
+		},
+		{
+			"id": "ch2", "district": "owino",
+			"title": "OWINO RUSH",
+			"subtitle": "Six thousand stalls and no straight line.",
+			"rival": "NABBIE ATIM",
+			"rival_car": 2,
+			"objective": "Deliver the rolex through Owino before it goes cold",
+			"intro": [
+				["NABBIE", "You are late."],
+				["MOSE", "I am exactly on time."],
+				["NABBIE", "On time in Owino is late everywhere else. Aa, here. Two rolex and one fridge."],
+				["MOSE", "A fridge."],
+				["NABBIE", "Do not ask questions you cannot lift. Get through the market before the chapatis go cold."],
+			],
+			"outro": [
+				["NABBIE", "The rolex is still warm. You are hired."],
+				["MOSE", "I did not want to be hired. I wanted a name."],
+				["NABBIE", "In this city a name is just who can vouch for you. Now two people can. Me, and the man in the black Vogue who watched you take that corner."],
+				["MOSE", "Ekibina."],
+				["NABBIE", "Ekibina. Whatever they offer you, do not sign anything."],
+			],
+		},
+		{
+			"id": "ch3", "district": "expressway",
+			"title": "EXPRESSWAY NIGHTS",
+			"subtitle": "Four lanes, one lake, zero forgiveness.",
+			"rival": "TOM SSEKANDI",
+			"rival_car": 3,
+			"objective": "Overtake Tom on the Entebbe toll road",
+			"intro": [
+				["TOM", "So you are Bravo's kid brother. You drive like him. Same greed on the inside line."],
+				["MOSE", "You drove with him."],
+				["TOM", "Seventeen years I drove this road. Tonight I drive it slower, because I have been meaning to tell you something for two years."],
+				["MOSE", "Then pass me and tell me."],
+			],
+			"outro": [
+				["TOM", "He was not racing. He was running. Two cars came up behind him at the Nkumba bend and one was a purple coupe."],
+				["MOSE", "Ekibina."],
+				["TOM", "Ekibina. And the man who drives that coupe has been telling Kampala it was an accident ever since."],
+				["MOSE", "Then I will go and ask him in person."],
+				["TOM", "You will not get near him. Not unless you win at Namboole and he invites you to the table."],
+			],
+		},
+		{
+			"id": "ch4", "district": "namboole",
+			"title": "NAMBOOLE",
+			"subtitle": "The stadium district decides who is worth watching.",
+			"rival": "GREY SSALI",
+			"rival_car": 8,
+			"objective": "Beat Grey Ssali in the Ekibina initiation",
+			"intro": [
+				["GREY", "Ekibina does not race boys from Katwe. But the Chairman asked to see you, so here we are."],
+				["MOSE", "Where is he?"],
+				["GREY", "Watching. He watches everything. Beat me and you become furniture he owns."],
+			],
+			"outro": [
+				["CHAIRMAN", "Moses Kigozi. Bravo's little brother. I wondered how long the family would take to come and see me."],
+				["MOSE", "You know why I am here."],
+				["CHAIRMAN", "I know why you think you are here. Two years ago your brother took something of mine. A small box with a compound in it worth more than this whole district."],
+				["MOSE", "Bravo was not a thief."],
+				["CHAIRMAN", "Bravo was the fastest driver I ever employed. Fast men are always tempted to become merchants. A woman in Jinja closes doors. Go and see her."],
+			],
+		},
+		{
+			"id": "ch5", "district": "jinja",
+			"title": "SOURCE OF THE NILE",
+			"subtitle": "The river runs downhill fast. So do you.",
+			"rival": "AISHA NABATANZI",
+			"rival_car": 7,
+			"objective": "Beat Aisha across the Nile bridge",
+			"intro": [
+				["AISHA", "Bravo's brother. You have his hands but not yet his patience."],
+				["MOSE", "You have something of his."],
+				["AISHA", "I have a toolbox with a lid I have not opened in two years. Race me for it. Down the bridge, two crossings."],
+			],
+			"outro": [
+				["AISHA", "A logbook page and a photograph. That is a purple coupe beside his car, and that is a face you know."],
+				["MOSE", "Grey."],
+				["AISHA", "Grey drove the second car. He did not hit your brother. He was there to make sure he did not get away. The compound? Bravo hid it where nobody looks. A road that climbs."],
+				["MOSE", "Elgon."],
+			],
+		},
+		{
+			"id": "ch6", "district": "sipi",
+			"title": "SIPI HIGHLANDS",
+			"subtitle": "Altitude, gravel, and a long way down.",
+			"rival": "WAFULA WANYAMA",
+			"rival_car": 9,
+			"objective": "Survive Wafula's downhill and take the evidence",
+			"intro": [
+				["WAFULA", "Down there. Under the third terrace. Your brother paid me to keep a crate and never came back for it."],
+				["MOSE", "You knew he was dead and you kept it anyway."],
+				["WAFULA", "A dead man may still have a brother who is not. But I do not hand crates to strangers. Downhill, first to the falls."],
+			],
+			"outro": [
+				["WAFULA", "The compound, a receipt in the Chairman's hand, and a list of every race he fixed. That is not a crate. That is a court case."],
+				["MOSE", "Then I will deliver it the way Bravo would have. At full throttle, in front of everybody."],
+				["WAFULA", "Nakawa then. Take the crests slowly. The dead do not need a second passenger."],
+			],
+		},
+		{
+			"id": "ch7", "district": "nakawa",
+			"title": "CHAIRMAN'S ENDGAME",
+			"subtitle": "One race, one night, one road out of Nakawa.",
+			"rival": "ARTHUR MUKASA",
+			"rival_car": 9,
+			"objective": "Beat the Chairman on his own circuit",
+			"intro": [
+				["CHAIRMAN", "You brought it to the circuit. You could have taken it to a newspaper."],
+				["MOSE", "A newspaper would have printed it and you would have bought the newspaper."],
+				["CHAIRMAN", "Then let us settle it the way this city understands. Three laps. My circuit. My table."],
+			],
+			"outro": [
+				["MOSE", "I did not come to beat you. I came so that everyone in this city hears me say my brother's name in the same breath as yours."],
+				["CHAIRMAN", "And now?"],
+				["MOSE", "Now the police outside can decide who leaves. I am going home to Katwe. Uncle Ssalongo is cooking."],
+				["CHAIRMAN", "...He always did make enough for two."],
+				["MOSE", "Yes. He does."],
+			],
+		},
+	],
+}
+
+# Each district reshapes the same track generator: width, elevation, sky, road.
+const DISTRICTS := {
+	"katwe": {
+		"name": "KATWE", "region": "KAMPALA CENTRAL",
+		"sky": Color(0.42, 0.30, 0.36), "horizon": Color(1.0, 0.62, 0.36),
+		"ambient": Color(0.50, 0.42, 0.46), "sun": Color(1.0, 0.78, 0.55), "sun_energy": 1.5,
+		"road": Color(0.20, 0.18, 0.17), "line_a": Color(0.10, 0.95, 0.88), "line_b": Color(1.0, 0.30, 0.72),
+		"width": 0.86, "elevation": 0.0, "blurb": "Ironworking quarter. Sparks, fumes, hot metal at six in the morning.",
+	},
+	"owino": {
+		"name": "OWINO", "region": "ST. BALIKUDDEMBE",
+		"sky": Color(0.36, 0.40, 0.52), "horizon": Color(0.86, 0.84, 0.80),
+		"ambient": Color(0.55, 0.54, 0.55), "sun": Color(1.0, 0.97, 0.90), "sun_energy": 1.9,
+		"road": Color(0.24, 0.22, 0.21), "line_a": Color(1.0, 0.78, 0.15), "line_b": Color(0.95, 0.25, 0.20),
+		"width": 0.74, "elevation": 0.0, "blurb": "Six thousand stalls. The tightest street circuit in the city.",
+	},
+	"expressway": {
+		"name": "ENTEBBE EXPRESSWAY", "region": "KAMPALA - ENTEBBE",
+		"sky": Color(0.03, 0.05, 0.14), "horizon": Color(0.12, 0.16, 0.30),
+		"ambient": Color(0.20, 0.24, 0.42), "sun": Color(0.62, 0.72, 1.0), "sun_energy": 0.55,
+		"road": Color(0.09, 0.10, 0.13), "line_a": Color(0.20, 0.55, 1.0), "line_b": Color(1.0, 0.20, 0.55),
+		"width": 1.15, "elevation": 0.0, "blurb": "The toll road to the airport. The lake is a rumour on your right.",
+	},
+	"namboole": {
+		"name": "NAMBOOLE", "region": "KIRA - NAMBOOLE",
+		"sky": Color(0.24, 0.12, 0.34), "horizon": Color(0.86, 0.34, 0.44),
+		"ambient": Color(0.44, 0.30, 0.46), "sun": Color(1.0, 0.62, 0.62), "sun_energy": 1.0,
+		"road": Color(0.16, 0.14, 0.17), "line_a": Color(0.55, 0.25, 0.95), "line_b": Color(1.0, 0.18, 0.55),
+		"width": 1.0, "elevation": 0.0, "blurb": "Mandela National Stadium's outer ring. Ekibina decides who is worth watching.",
+	},
+	"jinja": {
+		"name": "JINJA", "region": "EASTERN UGANDA",
+		"sky": Color(0.28, 0.18, 0.34), "horizon": Color(1.0, 0.52, 0.22),
+		"ambient": Color(0.46, 0.34, 0.40), "sun": Color(1.0, 0.66, 0.32), "sun_energy": 1.15,
+		"road": Color(0.18, 0.16, 0.16), "line_a": Color(0.10, 0.85, 0.62), "line_b": Color(1.0, 0.48, 0.10),
+		"width": 0.92, "elevation": 3.0, "blurb": "The source of the Nile runs downhill fast. Sugar cane trucks own the daylight.",
+	},
+	"sipi": {
+		"name": "SIPI FALLS", "region": "MT. ELGON, MBALE",
+		"sky": Color(0.22, 0.30, 0.28), "horizon": Color(0.72, 0.82, 0.76),
+		"ambient": Color(0.42, 0.50, 0.46), "sun": Color(0.92, 0.96, 0.86), "sun_energy": 1.3,
+		"road": Color(0.16, 0.17, 0.15), "line_a": Color(0.20, 0.80, 0.45), "line_b": Color(0.85, 0.95, 0.55),
+		"width": 0.84, "elevation": 26.0, "blurb": "Coffee terraces and cliff roads. Grip is a negotiation, not a guarantee.",
+	},
+	"nakawa": {
+		"name": "NAKAWA CIRCUIT", "region": "NAKAWA, KAMPALA",
+		"sky": Color(0.02, 0.02, 0.06), "horizon": Color(0.10, 0.10, 0.18),
+		"ambient": Color(0.18, 0.20, 0.32), "sun": Color(0.60, 0.66, 1.0), "sun_energy": 0.5,
+		"road": Color(0.08, 0.08, 0.10), "line_a": Color(1.0, 0.82, 0.10), "line_b": Color(0.90, 0.10, 0.15),
+		"width": 1.05, "elevation": 0.0, "blurb": "A private circuit behind the industrial area. No marshals. No ambulance. No excuses.",
+	},
+}
+
+# A Ugandan voice cast for the rival name plates.
+const RIVAL_NAMES := [
+	"NABBIE ATIM", "TOM SSEKANDI", "GREY SSALI", "AISHA NABATANZI",
+	"WAFULA WANYAMA", "ARTHUR MUKASA", "BRAVO'S GHOST", "KATWE STREET KID",
+]
+
+var story_mode := true
+var chapter_index := 0
+var dialogue_active := false
+var dialogue_lines: Array = []
+var dialogue_at := 0
+var dialogue_speaker := ""
+var dialogue_text := ""
+var dialogue_chars := 0.0
+var dialogue_on_done := Callable()
+var story_banner_t := 0.0
+var story_banner_title := ""
+var story_banner_sub := ""

@@ -5,6 +5,15 @@
 func _process(delta: float) -> void:
 	if paused:
 		return
+	tick_dialogue(delta)
+	tick_story_audio(delta)
+	if dialogue_active:
+		menu_t += delta
+		if state == GState.MENU:
+			orbit_camera_menu(delta)
+		update_hud()
+		painter.queue_redraw()
+		return
 	menu_t += delta
 	if state == GState.MENU:
 		orbit_camera_menu(delta)
@@ -39,7 +48,7 @@ func _process(delta: float) -> void:
 		if flash_t <= 0.0:
 			flash_lbl.visible = false
 	if audio_engine != null and player != null:
-		var vol := -30.0 + 16.0 * clamp(player.speed / MAX_SPEED, 0.0, 1.4)
+		var vol: float = -30.0 + 16.0 * clampf(player.speed / MAX_SPEED, 0.0, 1.4)
 		audio_engine.volume_db = lerpf(audio_engine.volume_db, vol, delta * 4.0)
 	if shake > 0.0:
 		shake = max(0.0, shake - delta * 2.5)
@@ -48,15 +57,22 @@ func _process(delta: float) -> void:
 
 func update_countdown() -> void:
 	var rem := go_timer - state_t
+	var shown := ""
 	if rem > 2.4:
-		count_lbl.text = "3"
+		shown = "3"
 	elif rem > 1.2:
-		count_lbl.text = "2"
+		shown = "2"
 	elif rem > 0.4:
-		count_lbl.text = "1"
+		shown = "1"
 	else:
-		count_lbl.text = "GO!"
+		shown = "GO!"
 		count_lbl.modulate = Color(0.3, 1.0, 0.4)
+	if count_lbl.text != shown:
+		if shown == "GO!":
+			play_action("res://assets/sfx/countdown_go.wav", -5.0)
+		else:
+			play_action("res://assets/sfx/countdown_beep.wav", -9.0)
+	count_lbl.text = shown
 	if state_t >= go_timer:
 		state = GState.RACE
 		race_time = 0.0

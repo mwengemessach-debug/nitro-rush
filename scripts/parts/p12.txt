@@ -23,6 +23,9 @@ func brake_held() -> bool:
 # ============================================================
 #  Race flow
 # ============================================================
+func begin_story() -> void:
+	on_race_start()
+
 func start_race() -> void:
 	state = GState.COUNTDOWN
 	state_t = 0.0
@@ -34,6 +37,7 @@ func start_race() -> void:
 	hint_lbl.visible = false
 	result_lbl.visible = false
 	for c in cars:
+		c.lap_armed = false
 		c.lap_start = 0.0
 		c.speed = 0.0
 		c.nitro = 0.3

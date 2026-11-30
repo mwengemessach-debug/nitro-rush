@@ -1,15 +1,8 @@
 extends Node3D
 # ============================================================
 #  NITRO RUSH - procedural arcade racer inspired by Asphalt Nitro
-#  Everything (track, cars, city, HUD, audio) is generated in code.
-#  Godot 4.x, no external assets. Car forward = local +Z.
-#
-#  Gameplay loop (the Asphalt Nitro formula):
-#   - auto-throttle arcade handling
-#   - hold DRIFT through corners to charge your NITRO meter
-#   - long drifts award a mini-boost on release
-#   - fire NITRO for a huge speed burst, FOV kick and shake
-#   - 3 laps against 4 rubber-band AI rivals
+#  Track, cars, neon city, HUD and audio are all generated in code.
+#  Godot 4.3, no external assets. Car forward = local +Z.
 # ============================================================
 
 const TOTAL_LAPS := 3
@@ -19,7 +12,7 @@ const NITRO_SPEED := 78.0      # m/s (~280 km/h)
 const ACCEL := 24.0
 const TURN_RATE := 1.6
 const DRIFT_TURN_RATE := 2.9
-const ROAD_HALF := 10.0
+var ROAD_HALF := 10.0
 const NITRO_DRAIN := 0.28
 const DRIFT_FILL := 0.32
 const SEG := 4.0
@@ -33,6 +26,7 @@ var go_timer := 3.2
 var paused := false
 var finish_rank := 1
 var menu_t := 0.0
+var _car_slot := 0
 
 var track_pts: Array[Vector3] = []
 var track_tan: Array[Vector3] = []
@@ -49,7 +43,6 @@ var touch_map := {}
 
 var cam: Camera3D = null
 var painter: Control = null
-var vignette: ColorRect = null
 var title_lbl: Label
 var sub_lbl: Label
 var hint_lbl: Label
@@ -68,988 +61,1953 @@ var shake := 0.0
 var flash_t := 0.0
 
 class CarState extends RefCounted:
-    var node: Node3D = null
-    var pos: Vector3 = Vector3.ZERO
-    var heading := 0.0
-    var speed := 0.0
-    var nitro := 0.35
-    var drifting := false
-    var drift_time := 0.0
-    var lap := 1
-    var seg := 0
-    var prog := 0.0
-    var prev_prog := 0.0
-    var lap_start := 0.0
-    var best_lap := -1.0
-    var total_time := 0.0
-    var finished := false
-    var is_player := false
-    var cname := "RIVAL"
-    var ai_offset := 0.0
-    var ai_speed := 46.0
-    var color := Color(1.0, 0.2, 0.1)
-    var flame_l: MeshInstance3D = null
-    var flame_r: MeshInstance3D = null
-    var smoke_t := 0.0
+	var node: Node3D = null
+	var pos: Vector3 = Vector3.ZERO
+	var heading := 0.0
+	var speed := 0.0
+	var nitro := 0.35
+	var drifting := false
+	var drift_time := 0.0
+	var lap := 0
+	var seg := 0
+	var prog := 0.0
+	var prev_prog := 0.0
+	var lap_start := 0.0
+	var best_lap := -1.0
+	var total_time := 0.0
+	var finished := false
+	var is_player := false
+	var cname := "RIVAL"
+	var rival_name := ""
+	var lap_armed := false
+	var ai_offset := 0.0
+	var ai_speed := 46.0
+	var color := Color(1.0, 0.2, 0.1)
+	var flame_l: MeshInstance3D = null
+	var flame_r: MeshInstance3D = null
+	var smoke_t := 0.0
 
 class HUDPainter extends Control:
-    var paint_cb: Callable = Callable()
-    func _draw() -> void:
-        if paint_cb.is_valid():
-            paint_cb.call(self)
+	var paint_cb: Callable = Callable()
+	func _draw() -> void:
+		if paint_cb.is_valid():
+			paint_cb.call(self)
 
 func _ready() -> void:
-    randomize()
-    process_mode = Node.PROCESS_MODE_ALWAYS
-    build_world()
-    build_track()
-    build_city()
-    build_start_line()
-    build_cars()
-    build_audio()
-    build_hud()
+	randomize()
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	build_world()
+	build_track()
+	build_city()
+	build_start_line()
+	load_fleet()
+	build_cars()
+	build_audio()
+	build_hud()
+	build_story_audio()
+	apply_district()
+	chapter_index = 0
 
 func build_world() -> void:
-    var env := Environment.new()
-    env.background_mode = Environment.BG_COLOR
-    env.background_color = Color(0.02, 0.02, 0.06)
-    env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-    env.ambient_light_color = Color(0.25, 0.28, 0.45)
-    env.ambient_light_energy = 1.2
-    env.glow_enabled = true
-    env.glow_strength = 1.1
-    env.glow_bloom = 0.05
-    var we := WorldEnvironment.new()
-    we.environment = env
-    add_child(we)
-    var sun := DirectionalLight3D.new()
-    sun.light_color = Color(0.7, 0.75, 1.0)
-    sun.light_energy = 0.5
-    sun.rotation_degrees = Vector3(-55.0, 30.0, 0.0)
-    add_child(sun)
-    var ground := MeshInstance3D.new()
-    var pm := PlaneMesh.new()
-    pm.size = Vector2(1200.0, 1200.0)
-    var gm := StandardMaterial3D.new()
-    gm.albedo_color = Color(0.03, 0.035, 0.06)
-    pm.material = gm
-    ground.mesh = pm
-    add_child(ground)
-    cam = Camera3D.new()
-    cam.fov = 68.0
-    cam.current = true
-    add_child(cam)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.02, 0.02, 0.06)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.25, 0.28, 0.45)
+	env.ambient_light_energy = 1.2
+	env.glow_enabled = true
+	env.glow_strength = 1.1
+	env.glow_bloom = 0.05
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.light_color = Color(0.7, 0.75, 1.0)
+	sun.light_energy = 0.5
+	sun.rotation_degrees = Vector3(-55.0, 30.0, 0.0)
+	add_child(sun)
+	var ground := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1200.0, 1200.0)
+	var gm := StandardMaterial3D.new()
+	gm.albedo_color = Color(0.03, 0.035, 0.06)
+	pm.material = gm
+	ground.mesh = pm
+	add_child(ground)
+	cam = Camera3D.new()
+	cam.fov = 68.0
+	cam.current = true
+	add_child(cam)
 
 # ============================================================
 #  Track generation (closed Catmull-Rom loop)
 # ============================================================
 func catmull(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
-    var t2 := t * t
-    var t3 := t2 * t
-    return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+	var t2 := t * t
+	var t3 := t2 * t
+	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 
 func right_of(i: int) -> Vector3:
-    var t := track_tan[wrapi(i, 0, n_pts)]
-    return Vector3(-t.z, 0.0, t.x).normalized()
+	var t := track_tan[wrapi(i, 0, n_pts)]
+	return Vector3(-t.z, 0.0, t.x).normalized()
 
 func build_track() -> void:
-    var radii := [150.0, 178.0, 138.0, 190.0, 152.0, 128.0, 168.0, 146.0, 162.0, 132.0, 182.0, 150.0]
-    var n := radii.size()
-    var ctrl: Array[Vector2] = []
-    for i in n:
-        var a := TAU * i / n
-        ctrl.append(Vector2(cos(a), sin(a)) * radii[i])
-    for i in n:
-        var p0: Vector2 = ctrl[wrapi(i - 1, 0, n)]
-        var p1: Vector2 = ctrl[i]
-        var p2: Vector2 = ctrl[wrapi(i + 1, 0, n)]
-        var p3: Vector2 = ctrl[wrapi(i + 2, 0, n)]
-        var steps := int((p2 - p1).length() / SEG) + 1
-        for s in steps:
-            var v := catmull(p0, p1, p2, p3, float(s) / steps)
-            track_pts.append(Vector3(v.x, 0.0, v.y))
-    n_pts = track_pts.size()
-    for i in n_pts:
-        var a := track_pts[wrapi(i - 1, 0, n_pts)]
-        var b := track_pts[wrapi(i + 1, 0, n_pts)]
-        track_tan.append((b - a).normalized())
-    cum.append(0.0)
-    for i in range(1, n_pts):
-        cum.append(cum[i - 1] + track_pts[i].distance_to(track_pts[i - 1]))
-    track_len = cum[n_pts - 1] + track_pts[0].distance_to(track_pts[n_pts - 1])
-    var st := SurfaceTool.new()
-    st.begin(Mesh.PRIMITIVE_TRIANGLES)
-    var road_mat := StandardMaterial3D.new()
-    road_mat.albedo_color = Color(0.12, 0.12, 0.15)
-    road_mat.roughness = 0.7
-    road_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-    st.set_material(road_mat)
-    for i in n_pts:
-        var j := (i + 1) % n_pts
-        var a2: Vector3 = track_pts[i]
-        var b2: Vector3 = track_pts[j]
-        var ri := right_of(i)
-        var rj := right_of(j)
-        st.set_normal(Vector3.UP)
-        st.add_vertex(a2 - ri * ROAD_HALF)
-        st.add_vertex(a2 + ri * ROAD_HALF)
-        st.add_vertex(b2 + rj * ROAD_HALF)
-        st.add_vertex(a2 - ri * ROAD_HALF)
-        st.add_vertex(b2 + rj * ROAD_HALF)
-        st.add_vertex(b2 - rj * ROAD_HALF)
-    var road := MeshInstance3D.new()
-    road.mesh = st.commit()
-    add_child(road)
-    var cyan := StandardMaterial3D.new()
-    cyan.albedo_color = Color(0.1, 1.0, 1.0)
-    cyan.emission_enabled = true
-    cyan.emission = Color(0.1, 0.9, 1.0)
-    cyan.emission_energy_multiplier = 2.0
-    cyan.cull_mode = BaseMaterial3D.CULL_DISABLED
-    build_strip(ROAD_HALF - 0.6, ROAD_HALF, 0.02, cyan, 1)
-    var mag := StandardMaterial3D.new()
-    mag.albedo_color = Color(1.0, 0.2, 0.8)
-    mag.emission_enabled = true
-    mag.emission = Color(1.0, 0.1, 0.7)
-    mag.emission_energy_multiplier = 2.0
-    mag.cull_mode = BaseMaterial3D.CULL_DISABLED
-    build_strip(-ROAD_HALF, -(ROAD_HALF - 0.6), 0.02, mag, 1)
-    var white := StandardMaterial3D.new()
-    white.albedo_color = Color(0.9, 0.9, 0.9)
-    white.emission_enabled = true
-    white.emission = Color(0.8, 0.8, 0.8)
-    white.emission_energy_multiplier = 0.4
-    white.cull_mode = BaseMaterial3D.CULL_DISABLED
-    build_strip(-0.18, 0.18, 0.015, white, 3)
+	var _dw: float = float(current_district()["width"])
+	ROAD_HALF = 10.0 * _dw
+	var radii := [150.0, 178.0, 138.0, 190.0, 152.0, 128.0, 168.0, 146.0, 162.0, 132.0, 182.0, 150.0]
+	var n := radii.size()
+	var ctrl: Array[Vector2] = []
+	for i in n:
+		var a := TAU * i / n
+		ctrl.append(Vector2(cos(a), sin(a)) * radii[i])
+	for i in n:
+		var p0: Vector2 = ctrl[wrapi(i - 1, 0, n)]
+		var p1: Vector2 = ctrl[i]
+		var p2: Vector2 = ctrl[wrapi(i + 1, 0, n)]
+		var p3: Vector2 = ctrl[wrapi(i + 2, 0, n)]
+		var steps := int((p2 - p1).length() / SEG) + 1
+		for s in steps:
+			var v := catmull(p0, p1, p2, p3, float(s) / steps)
+			track_pts.append(Vector3(v.x, 0.0, v.y))
+	n_pts = track_pts.size()
+	for i in n_pts:
+		var a := track_pts[wrapi(i - 1, 0, n_pts)]
+		var b := track_pts[wrapi(i + 1, 0, n_pts)]
+		track_tan.append((b - a).normalized())
+	cum.append(0.0)
+	for i in range(1, n_pts):
+		cum.append(cum[i - 1] + track_pts[i].distance_to(track_pts[i - 1]))
+	track_len = cum[n_pts - 1] + track_pts[0].distance_to(track_pts[n_pts - 1])
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var road_mat := StandardMaterial3D.new()
+	road_mat.albedo_color = Color(0.12, 0.12, 0.15)
+	road_mat.roughness = 0.7
+	road_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(road_mat)
+	for i in n_pts:
+		var j := (i + 1) % n_pts
+		var a2: Vector3 = track_pts[i]
+		var b2: Vector3 = track_pts[j]
+		var ri := right_of(i)
+		var rj := right_of(j)
+		st.set_normal(Vector3.UP)
+		st.add_vertex(a2 - ri * ROAD_HALF)
+		st.add_vertex(a2 + ri * ROAD_HALF)
+		st.add_vertex(b2 + rj * ROAD_HALF)
+		st.add_vertex(a2 - ri * ROAD_HALF)
+		st.add_vertex(b2 + rj * ROAD_HALF)
+		st.add_vertex(b2 - rj * ROAD_HALF)
+	var road := MeshInstance3D.new()
+	road.mesh = st.commit()
+	add_child(road)
+	var cyan := StandardMaterial3D.new()
+	cyan.albedo_color = Color(0.1, 1.0, 1.0)
+	cyan.emission_enabled = true
+	cyan.emission = Color(0.1, 0.9, 1.0)
+	cyan.emission_energy_multiplier = 2.0
+	cyan.cull_mode = BaseMaterial3D.CULL_DISABLED
+	build_strip(ROAD_HALF - 0.6, ROAD_HALF, 0.02, cyan, 1)
+	var mag := StandardMaterial3D.new()
+	mag.albedo_color = Color(1.0, 0.2, 0.8)
+	mag.emission_enabled = true
+	mag.emission = Color(1.0, 0.1, 0.7)
+	mag.emission_energy_multiplier = 2.0
+	mag.cull_mode = BaseMaterial3D.CULL_DISABLED
+	build_strip(-ROAD_HALF, -(ROAD_HALF - 0.6), 0.02, mag, 1)
+	var white := StandardMaterial3D.new()
+	white.albedo_color = Color(0.9, 0.9, 0.9)
+	white.emission_enabled = true
+	white.emission = Color(0.8, 0.8, 0.8)
+	white.emission_energy_multiplier = 0.4
+	white.cull_mode = BaseMaterial3D.CULL_DISABLED
+	build_strip(-0.18, 0.18, 0.015, white, 3)
 
 func build_strip(off_a: float, off_b: float, y: float, mat: StandardMaterial3D, step: int) -> void:
-    var st := SurfaceTool.new()
-    st.begin(Mesh.PRIMITIVE_TRIANGLES)
-    st.set_material(mat)
-    for i in range(0, n_pts, step):
-        var j := (i + 1) % n_pts
-        var ri := right_of(i)
-        var rj := right_of(j)
-        var a1: Vector3 = track_pts[i] + ri * off_a + Vector3(0, y, 0)
-        var a2: Vector3 = track_pts[i] + ri * off_b + Vector3(0, y, 0)
-        var b1: Vector3 = track_pts[j] + rj * off_b + Vector3(0, y, 0)
-        var b2: Vector3 = track_pts[j] + rj * off_a + Vector3(0, y, 0)
-        st.set_normal(Vector3.UP)
-        st.add_vertex(a1)
-        st.add_vertex(a2)
-        st.add_vertex(b1)
-        st.add_vertex(a1)
-        st.add_vertex(b1)
-        st.add_vertex(b2)
-    var mi := MeshInstance3D.new()
-    mi.mesh = st.commit()
-    add_child(mi)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(mat)
+	for i in range(0, n_pts, step):
+		var j := (i + 1) % n_pts
+		var ri := right_of(i)
+		var rj := right_of(j)
+		var a1: Vector3 = track_pts[i] + ri * off_a + Vector3(0, y, 0)
+		var a2: Vector3 = track_pts[i] + ri * off_b + Vector3(0, y, 0)
+		var b1: Vector3 = track_pts[j] + rj * off_b + Vector3(0, y, 0)
+		var b2: Vector3 = track_pts[j] + rj * off_a + Vector3(0, y, 0)
+		st.set_normal(Vector3.UP)
+		st.add_vertex(a1)
+		st.add_vertex(a2)
+		st.add_vertex(b1)
+		st.add_vertex(a1)
+		st.add_vertex(b1)
+		st.add_vertex(b2)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	add_child(mi)
 
 # ============================================================
-#  Neon city (MultiMesh buildings) + start gantry
+#  Neon city (MultiMesh buildings)
 # ============================================================
 func build_city() -> void:
-    var configs := [
-        { "count": 90, "dmin": 14.0, "dmax": 40.0, "hmin": 8.0, "hmax": 30.0, "col": Color(0.09, 0.10, 0.18) },
-        { "count": 60, "dmin": 40.0, "dmax": 80.0, "hmin": 10.0, "hmax": 45.0, "col": Color(0.12, 0.09, 0.19) },
-        { "count": 40, "dmin": 150.0, "dmax": 260.0, "hmin": 25.0, "hmax": 80.0, "col": Color(0.08, 0.08, 0.14) },
-    ]
-    for cfg in configs:
-        var mat := StandardMaterial3D.new()
-        mat.albedo_color = cfg["col"]
-        var bx := BoxMesh.new()
-        bx.size = Vector3.ONE
-        bx.material = mat
-        var count: int = cfg["count"]
-        var mm := MultiMesh.new()
-        mm.transform_format = MultiMesh.TRANSFORM_3D
-        mm.instance_count = count
-        for i in count:
-            var ti := randi() % n_pts
-            var side := 1.0 if randf() < 0.5 else -1.0
-            var d: float = randf_range(cfg["dmin"], cfg["dmax"])
-            var h: float = randf_range(cfg["hmin"], cfg["hmax"])
-            var w := randf_range(4.0, 10.0)
-            var dep := randf_range(4.0, 10.0)
-            var p: Vector3 = track_pts[ti] + right_of(ti) * side * (ROAD_HALF + d)
-            mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(w, h, dep)), Vector3(p.x, h * 0.5, p.z)))
-        var mi := MultiMeshInstance3D.new()
-        mi.multimesh = mm
-        add_child(mi)
-
-func build_start_line() -> void:
-    var r := right_of(0)
-    var p: Vector3 = track_pts[0]
-    var yaw := atan2(-r.z, r.x)
-    var post_mesh := BoxMesh.new()
-    post_mesh.size = Vector3(1.0, 9.0, 1.0)
-    var pm := StandardMaterial3D.new()
-    pm.albedo_color = Color(0.1, 0.1, 0.12)
-    post_mesh.material = pm
-    for s in [-1.0, 1.0]:
-        var mi := MeshInstance3D.new()
-        mi.mesh = post_mesh
-        mi.position = p + r * s * (ROAD_HALF + 0.8) + Vector3(0, 4.5, 0)
-        add_child(mi)
-    var beam := MeshInstance3D.new()
-    var bm := BoxMesh.new()
-    bm.size = Vector3(ROAD_HALF * 2.0 + 4.0, 1.0, 1.2)
-    var bmat := StandardMaterial3D.new()
-    bmat.albedo_color = Color(0.9, 0.2, 0.5)
-    bmat.emission_enabled = true
-    bmat.emission = Color(1.0, 0.15, 0.6)
-    bmat.emission_energy_multiplier = 2.0
-    bm.material = bmat
-    beam.mesh = bm
-    beam.position = p + Vector3(0, 9.0, 0)
-    beam.rotation.y = yaw
-    add_child(beam)
-    var strip := MeshInstance3D.new()
-    var sm := BoxMesh.new()
-    sm.size = Vector3(ROAD_HALF * 2.0, 0.04, 1.6)
-    var smat := StandardMaterial3D.new()
-    smat.albedo_color = Color(1, 1, 1)
-    smat.emission_enabled = true
-    smat.emission = Color(1, 1, 1)
-    smat.emission_energy_multiplier = 0.8
-    sm.material = smat
-    strip.mesh = sm
-    strip.position = p + Vector3(0, 0.03, 0)
-    strip.rotation.y = yaw
-    add_child(strip)
+	var configs := [
+		{ "count": 90, "dmin": 14.0, "dmax": 40.0, "hmin": 8.0, "hmax": 30.0, "col": Color(0.09, 0.10, 0.18) },
+		{ "count": 60, "dmin": 40.0, "dmax": 80.0, "hmin": 10.0, "hmax": 45.0, "col": Color(0.12, 0.09, 0.19) },
+		{ "count": 40, "dmin": 150.0, "dmax": 260.0, "hmin": 25.0, "hmax": 80.0, "col": Color(0.08, 0.08, 0.14) },
+	]
+	for cfg in configs:
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = cfg["col"]
+		var bx := BoxMesh.new()
+		bx.size = Vector3.ONE
+		bx.material = mat
+		var count: int = cfg["count"]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.instance_count = count
+		for i in count:
+			var ti := randi() % n_pts
+			var side := 1.0 if randf() < 0.5 else -1.0
+			var d: float = randf_range(cfg["dmin"], cfg["dmax"])
+			var h: float = randf_range(cfg["hmin"], cfg["hmax"])
+			var w := randf_range(4.0, 10.0)
+			var dep := randf_range(4.0, 10.0)
+			var p: Vector3 = track_pts[ti] + right_of(ti) * side * (ROAD_HALF + d)
+			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(w, h, dep)), Vector3(p.x, h * 0.5, p.z)))
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		add_child(mi)
 
 # ============================================================
-#  Cars: procedural body + wheels + nitro flames (forward = +Z)
+#  Start gantry
+# ============================================================
+func build_start_line() -> void:
+	var r := right_of(0)
+	var p: Vector3 = track_pts[0]
+	var yaw := atan2(-r.z, r.x)
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(1.0, 9.0, 1.0)
+	var pm := StandardMaterial3D.new()
+	pm.albedo_color = Color(0.1, 0.1, 0.12)
+	post_mesh.material = pm
+	for s in [-1.0, 1.0]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = post_mesh
+		mi.position = p + r * s * (ROAD_HALF + 0.8) + Vector3(0, 4.5, 0)
+		add_child(mi)
+	var beam := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(ROAD_HALF * 2.0 + 4.0, 1.0, 1.2)
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = Color(0.9, 0.2, 0.5)
+	bmat.emission_enabled = true
+	bmat.emission = Color(1.0, 0.15, 0.6)
+	bmat.emission_energy_multiplier = 2.0
+	bm.material = bmat
+	beam.mesh = bm
+	beam.position = p + Vector3(0, 9.0, 0)
+	beam.rotation.y = yaw
+	add_child(beam)
+	var strip := MeshInstance3D.new()
+	var sm := BoxMesh.new()
+	sm.size = Vector3(ROAD_HALF * 2.0, 0.04, 1.6)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(1, 1, 1)
+	smat.emission_enabled = true
+	smat.emission = Color(1, 1, 1)
+	smat.emission_energy_multiplier = 0.8
+	sm.material = smat
+	strip.mesh = sm
+	strip.position = p + Vector3(0, 0.03, 0)
+	strip.rotation.y = yaw
+	add_child(strip)
+
+# ============================================================
+#  Car builder (forward = +Z: headlights +Z, tail/flames -Z)
 # ============================================================
 const CAR_COLORS := [
-    Color(0.95, 0.15, 0.2),
-    Color(0.2, 0.6, 1.0),
-    Color(1.0, 0.75, 0.1),
-    Color(0.3, 0.95, 0.4),
-    Color(0.8, 0.25, 0.9),
+	Color(0.95, 0.15, 0.2),
+	Color(0.2, 0.6, 1.0),
+	Color(1.0, 0.75, 0.1),
+	Color(0.3, 0.95, 0.4),
+	Color(0.8, 0.25, 0.9),
 ]
 
-func make_car(color: Color) -> Node3D:
-    var root := Node3D.new()
-    var body_mat := StandardMaterial3D.new()
-    body_mat.albedo_color = color
-    body_mat.metallic = 0.6
-    body_mat.roughness = 0.35
-    var body := MeshInstance3D.new()
-    var bm := BoxMesh.new()
-    bm.size = Vector3(1.9, 0.55, 4.2)
-    bm.material = body_mat
-    body.mesh = bm
-    body.position = Vector3(0, 0.55, 0)
-    root.add_child(body)
-    var cabin := MeshInstance3D.new()
-    var cm := BoxMesh.new()
-    cm.size = Vector3(1.5, 0.45, 1.8)
-    var cm_mat := StandardMaterial3D.new()
-    cm_mat.albedo_color = Color(0.05, 0.07, 0.12)
-    cm_mat.metallic = 0.8
-    cm_mat.roughness = 0.2
-    cm.material = cm_mat
-    cabin.mesh = cm
-    cabin.position = Vector3(0, 0.95, 0.2)
-    root.add_child(cabin)
-    var sp := MeshInstance3D.new()
-    var spm := BoxMesh.new()
-    spm.size = Vector3(1.8, 0.1, 0.45)
-    spm.material = body_mat
-    sp.mesh = spm
-    sp.position = Vector3(0, 1.0, -2.0)
-    root.add_child(sp)
-    var sp_post := MeshInstance3D.new()
-    var sp_pm := BoxMesh.new()
-    sp_pm.size = Vector3(1.4, 0.3, 0.12)
-    var sp_pmat := StandardMaterial3D.new()
-    sp_pmat.albedo_color = Color(0.1, 0.1, 0.1)
-    sp_pmat.roughness = 0.5
-    sp_pm.material = sp_pmat
-    sp_post.mesh = sp_pm
-    sp_post.position = Vector3(0, 0.85, -2.0)
-    root.add_child(sp_post)
-    var light_mat := StandardMaterial3D.new()
-    light_mat.albedo_color = Color(1.0, 0.95, 0.8)
-    light_mat.emission_enabled = true
-    light_mat.emission = Color(1.0, 0.95, 0.75)
-    light_mat.emission_energy_multiplier = 1.5
-    for sx in [-0.6, 0.6]:
-        var hl := MeshInstance3D.new()
-        var hm := BoxMesh.new()
-        hm.size = Vector3(0.35, 0.12, 0.08)
-        hm.material = light_mat
-        hl.mesh = hm
-        hl.position = Vector3(sx, 0.6, 2.12)
-        root.add_child(hl)
-    var tail_mat := StandardMaterial3D.new()
-    tail_mat.albedo_color = Color(1, 0.1, 0.05)
-    tail_mat.emission_enabled = true
-    tail_mat.emission = Color(1.0, 0.05, 0.0)
-    tail_mat.emission_energy_multiplier = 1.8
-    for sx in [-0.6, 0.2, 0.6]:
-        var tl := MeshInstance3D.new()
-        var tm := BoxMesh.new()
-        tm.size = Vector3(0.3, 0.1, 0.08)
-        tm.material = tail_mat
-        tl.mesh = tm
-        tl.position = Vector3(sx, 0.65, -2.12)
-        root.add_child(tl)
-    var wheel_mesh := CylinderMesh.new()
-    wheel_mesh.top_radius = 0.38
-    wheel_mesh.bottom_radius = 0.38
-    wheel_mesh.height = 0.3
-    var wheel_mat := StandardMaterial3D.new()
-    wheel_mat.albedo_color = Color(0.06, 0.06, 0.06)
-    wheel_mat.roughness = 0.9
-    wheel_mesh.material = wheel_mat
-    for i in 4:
-        var w := MeshInstance3D.new()
-        w.mesh = wheel_mesh
-        var fx := -0.95 if i % 2 == 0 else 0.95
-        var fz := 1.4 if i < 2 else -1.4
-        w.position = Vector3(fx, 0.38, fz)
-        w.rotation_degrees.z = 90.0
-        root.add_child(w)
-        if i < 2:
-            w.set_meta("front", true)
-    var flame_mat := StandardMaterial3D.new()
-    flame_mat.albedo_color = Color(0.4, 0.8, 1.0)
-    flame_mat.emission_enabled = true
-    flame_mat.emission = Color(0.3, 0.7, 1.0)
-    flame_mat.emission_energy_multiplier = 3.0
-    for sx in [-0.5, 0.5]:
-        var fl := MeshInstance3D.new()
-        var fm := CylinderMesh.new()
-        fm.top_radius = 0.1
-        fm.bottom_radius = 0.22
-        fm.height = 1.4
-        fm.material = flame_mat
-        fl.mesh = fm
-        fl.rotation_degrees.x = 90.0
-        fl.position = Vector3(sx, 0.4, -2.9)
-        fl.visible = false
-        root.add_child(fl)
-        var key := "flame_l" if sx < 0 else "flame_r"
-        root.set_meta(key, fl)
-    return root
+func make_box_car(color: Color) -> Node3D:
+	var root := Node3D.new()
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = color
+	body_mat.metallic = 0.6
+	body_mat.roughness = 0.35
+	var body := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.9, 0.55, 4.2)
+	bm.material = body_mat
+	body.mesh = bm
+	body.position = Vector3(0, 0.55, 0)
+	root.add_child(body)
+	var cabin := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(1.5, 0.45, 1.8)
+	var cm_mat := StandardMaterial3D.new()
+	cm_mat.albedo_color = Color(0.05, 0.07, 0.12)
+	cm_mat.metallic = 0.8
+	cm_mat.roughness = 0.2
+	cm.material = cm_mat
+	cabin.mesh = cm
+	cabin.position = Vector3(0, 0.95, 0.2)
+	root.add_child(cabin)
+	var sp := MeshInstance3D.new()
+	var spm := BoxMesh.new()
+	spm.size = Vector3(1.8, 0.1, 0.45)
+	spm.material = body_mat
+	sp.mesh = spm
+	sp.position = Vector3(0, 1.0, 2.0)
+	root.add_child(sp)
+	var sp_post := MeshInstance3D.new()
+	var sp_pm := BoxMesh.new()
+	sp_pm.size = Vector3(1.4, 0.3, 0.12)
+	var sp_pmat := StandardMaterial3D.new()
+	sp_pmat.albedo_color = Color(0.1, 0.1, 0.1)
+	sp_pmat.roughness = 0.5
+	sp_pm.material = sp_pmat
+	sp_post.mesh = sp_pm
+	sp_post.position = Vector3(0, 0.85, 2.0)
+	root.add_child(sp_post)
+	var light_mat := StandardMaterial3D.new()
+	light_mat.albedo_color = Color(1.0, 0.95, 0.8)
+	light_mat.emission_enabled = true
+	light_mat.emission = Color(1.0, 0.95, 0.75)
+	light_mat.emission_energy_multiplier = 1.5
+	for sx in [-0.6, 0.6]:
+		var hl := MeshInstance3D.new()
+		var hm := BoxMesh.new()
+		hm.size = Vector3(0.35, 0.12, 0.08)
+		hm.material = light_mat
+		hl.mesh = hm
+		hl.position = Vector3(sx, 0.6, 2.12)
+		root.add_child(hl)
+	var tail_mat := StandardMaterial3D.new()
+	tail_mat.albedo_color = Color(1, 0.1, 0.05)
+	tail_mat.emission_enabled = true
+	tail_mat.emission = Color(1.0, 0.05, 0.0)
+	tail_mat.emission_energy_multiplier = 1.8
+	for sx in [-0.6, 0.2, 0.6]:
+		var tl := MeshInstance3D.new()
+		var tm := BoxMesh.new()
+		tm.size = Vector3(0.3, 0.1, 0.08)
+		tm.material = tail_mat
+		tl.mesh = tm
+		tl.position = Vector3(sx, 0.65, -2.12)
+		root.add_child(tl)
+	var wheel_mesh := CylinderMesh.new()
+	wheel_mesh.top_radius = 0.38
+	wheel_mesh.bottom_radius = 0.38
+	wheel_mesh.height = 0.3
+	var wheel_mat := StandardMaterial3D.new()
+	wheel_mat.albedo_color = Color(0.06, 0.06, 0.06)
+	wheel_mat.roughness = 0.9
+	wheel_mesh.material = wheel_mat
+	for i in 4:
+		var w := MeshInstance3D.new()
+		w.mesh = wheel_mesh
+		var fx := -0.95 if i % 2 == 0 else 0.95
+		var fz := 1.4 if i < 2 else -1.4
+		w.position = Vector3(fx, 0.38, fz)
+		w.rotation_degrees.z = 90.0
+		root.add_child(w)
+		if i < 2:
+			w.set_meta("front", true)
+	var flame_mat := StandardMaterial3D.new()
+	flame_mat.albedo_color = Color(0.4, 0.8, 1.0)
+	flame_mat.emission_enabled = true
+	flame_mat.emission = Color(0.3, 0.7, 1.0)
+	flame_mat.emission_energy_multiplier = 3.0
+	for sx in [-0.5, 0.5]:
+		var fl := MeshInstance3D.new()
+		var fm := CylinderMesh.new()
+		fm.top_radius = 0.1
+		fm.bottom_radius = 0.22
+		fm.height = 1.4
+		fm.material = flame_mat
+		fl.mesh = fm
+		fl.rotation_degrees.x = 90.0
+		fl.position = Vector3(sx, 0.4, -2.9)
+		fl.visible = false
+		root.add_child(fl)
+		var key := "flame_l" if sx < 0 else "flame_r"
+		root.set_meta(key, fl)
+	return root
 
 func build_cars() -> void:
-    for c in cars:
-        if is_instance_valid(c.node):
-            c.node.queue_free()
-    cars.clear()
-    for k in RIVAL_COUNT + 1:
-        var cs := CarState.new()
-        cs.is_player = (k == 0)
-        cs.color = CAR_COLORS[k % CAR_COLORS.size()]
-        cs.cname = "YOU" if cs.is_player else "RIVAL %d" % k
-        cs.node = make_car(cs.color)
-        add_child(cs.node)
-        cs.flame_l = cs.node.get_meta("flame_l")
-        cs.flame_r = cs.node.get_meta("flame_r")
-        # starting grid: 2-wide, just past the start line
-        var row := k / 2
-        var col := k % 2
-        var ahead := float(row) * 7.0 + 4.0
-        var idx := index_at_distance(ahead)
-        var lat := (0.5 if col == 0 else -0.5) * 5.0
-        cs.pos = track_pts[idx] + right_of(idx) * lat
-        cs.heading = atan2(track_tan[idx].x, track_tan[idx].z)
-        cs.seg = idx
-        cs.lap = 1
-        cs.prog = cum[idx]
-        cs.prev_prog = cs.prog
-        cs.ai_speed = randf_range(0.90, 1.02) * MAX_SPEED * 0.92
-        cs.ai_offset = randf_range(-ROAD_HALF * 0.55, ROAD_HALF * 0.55)
-        cars.append(cs)
-        if cs.is_player:
-            player = cs
-    update_all_visuals()
+	for c in cars:
+		if is_instance_valid(c.node):
+			c.node.queue_free()
+	cars.clear()
+	for k in RIVAL_COUNT + 1:
+		var cs := CarState.new()
+		cs.is_player = (k == 0)
+		cs.color = CAR_COLORS[k % CAR_COLORS.size()]
+		cs.cname = "YOU" if cs.is_player else RIVAL_NAMES[(k - 1) % RIVAL_NAMES.size()]
+		cs.node = make_car(cs.color)
+		add_child(cs.node)
+		cs.flame_l = cs.node.get_meta("flame_l")
+		cs.flame_r = cs.node.get_meta("flame_r")
+		var row := k / 2
+		var col := k % 2
+		var back := float(row) * 7.0 + 3.0
+		var idx := index_at_distance(track_len - back)
+		var lat := (0.5 if col == 0 else -0.5) * 5.0
+		cs.pos = track_pts[idx] + right_of(idx) * lat
+		cs.heading = atan2(track_tan[idx].x, track_tan[idx].z)
+		cs.seg = idx
+		cs.lap = 0
+		cs.prog = fposmod(cum[idx] - track_len, track_len)
+		cs.prev_prog = cs.prog
+		# difficulty curve: later chapters get faster rivals
+		var chapter_push: float = 0.88 + float(chapter_index) * 0.017
+		cs.ai_speed = randf_range(0.94, 1.04) * MAX_SPEED * chapter_push
+		cs.ai_offset = randf_range(-ROAD_HALF * 0.55, ROAD_HALF * 0.55)
+		cars.append(cs)
+		if cs.is_player:
+			player = cs
+	update_all_visuals()
 
 func index_at_distance(d: float) -> int:
-    var d2 := fposmod(d, track_len)
-    var lo := 0
-    var hi := n_pts - 1
-    while lo < hi:
-        var mid := (lo + hi + 1) / 2
-        if cum[mid] <= d2:
-            lo = mid
-        else:
-            hi = mid - 1
-    return lo
+	var d2 := fposmod(d, track_len)
+	var lo := 0
+	var hi := n_pts - 1
+	while lo < hi:
+		var mid := (lo + hi + 1) / 2
+		if cum[mid] <= d2:
+			lo = mid
+		else:
+			hi = mid - 1
+	return lo
 
 func point_at_distance(d: float) -> Vector3:
-    return track_pts[index_at_distance(d)]
+	return track_pts[index_at_distance(d)]
 
 # ============================================================
 #  Audio: procedural engine hum + nitro whoosh
 # ============================================================
 func build_audio() -> void:
-    var sr := 22050
-    var n := sr * 2
-    var bytes := PackedByteArray()
-    bytes.resize(n * 2)
-    for i in n:
-        var t := float(i) / sr
-        var ph := fmod(t * 65.0, 1.0)
-        var v := int(clamp((1.0 - ph) * 0.35 + sin(TAU * ph * 2.0) * 0.18, -1.0, 1.0) * 20000)
-        bytes.encode_s16(i * 2, v)
-        bytes.encode_s16(i * 2 + 1, v)
-    var eng := AudioStreamWAV.new()
-    eng.format = AudioStreamWAV.FORMAT_16_BITS
-    eng.mix_rate = sr
-    eng.stereo = true
-    eng.data = bytes
-    audio_engine = AudioStreamPlayer.new()
-    audio_engine.stream = eng
-    audio_engine.volume_db = -30.0
-    add_child(audio_engine)
-    audio_engine.play()
-    var n2 := int(sr * 1.2)
-    var b2 := PackedByteArray()
-    b2.resize(n2 * 2)
-    var lp := 0.0
-    for i in n2:
-        var t := float(i) / sr
-        var xw := randf_range(-1.0, 1.0)
-        lp += (xw - lp) * 0.18
-        var env: float = clamp(1.0 - t / 1.2, 0.0, 1.0)
-        var v := int(lp * env * 16000)
-        b2.encode_s16(i * 2, v)
-        b2.encode_s16(i * 2 + 1, v)
-    var whoosh := AudioStreamWAV.new()
-    whoosh.format = AudioStreamWAV.FORMAT_16_BITS
-    whoosh.mix_rate = sr
-    whoosh.stereo = true
-    whoosh.data = b2
-    audio_nitro = AudioStreamPlayer.new()
-    audio_nitro.stream = whoosh
-    audio_nitro.volume_db = -8.0
-    add_child(audio_nitro)
+	var sr := 22050
+	var n := sr * 2
+	var bytes := PackedByteArray()
+	bytes.resize(n * 2)
+	for i in n:
+		var t := float(i) / sr
+		var ph := fmod(t * 65.0, 1.0)
+		var v := int(clamp((1.0 - ph) * 0.35 + sin(TAU * ph * 2.0) * 0.12, -1.0, 1.0) * 20000)
+		bytes.encode_s16(i * 2, v)
+		bytes.encode_s16(i * 2 + 1, v)
+	var eng := AudioStreamWAV.new()
+	eng.format = AudioStreamWAV.FORMAT_16_BITS
+	eng.mix_rate = sr
+	eng.stereo = true
+	eng.data = bytes
+	audio_engine = AudioStreamPlayer.new()
+	audio_engine.stream = eng
+	audio_engine.volume_db = -30.0
+	add_child(audio_engine)
+	audio_engine.play()
+
+	var n2 := int(sr * 1.2)
+	var b2 := PackedByteArray()
+	b2.resize(n2 * 2)
+	var lp := 0.0
+	for i in n2:
+		var t := float(i) / sr
+		var xw := randf_range(-1.0, 1.0)
+		lp += (xw - lp) * 0.18
+		var env: float = clamp(1.0 - t / 1.2, 0.0, 1.0)
+		var v := int(lp * env * 16000)
+		b2.encode_s16(i * 2, v)
+		b2.encode_s16(i * 2 + 1, v)
+	var whoosh := AudioStreamWAV.new()
+	whoosh.format = AudioStreamWAV.FORMAT_16_BITS
+	whoosh.mix_rate = sr
+	whoosh.stereo = true
+	whoosh.data = b2
+	audio_nitro = AudioStreamPlayer.new()
+	audio_nitro.stream = whoosh
+	audio_nitro.volume_db = -8.0
+	add_child(audio_nitro)
 
 # ============================================================
-#  HUD
+#  HUD labels
 # ============================================================
 func make_label(text: String, size: int, color: Color) -> Label:
-    var l := Label.new()
-    l.text = text
-    l.add_theme_font_size_override("font_size", size)
-    l.add_theme_color_override("font_color", color)
-    l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-    l.add_theme_constant_override("shadow_offset_x", 2)
-    l.add_theme_constant_override("shadow_offset_y", 2)
-    l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
-    l.add_theme_constant_override("outline_size", 6)
-    l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    return l
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	l.add_theme_constant_override("shadow_offset_x", 2)
+	l.add_theme_constant_override("shadow_offset_y", 2)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
+	l.add_theme_constant_override("outline_size", 6)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
 
 func build_hud() -> void:
-    painter = HUDPainter.new()
-    painter.set_anchors_preset(Control.PRESET_FULL_RECT)
-    painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    painter.paint_cb = Callable(self, "hud_paint")
-    add_child(painter)
-    vignette = ColorRect.new()
-    vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
-    vignette.color = Color(0, 0, 0, 0)
-    vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    add_child(vignette)
-    title_lbl = make_label("NITRO RUSH", 72, Color(0.3, 0.9, 1.0))
-    title_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
-    title_lbl.position.y = 140
-    add_child(title_lbl)
-    sub_lbl = make_label("Drift to charge nitro  •  Boost past rivals", 22, Color(1, 1, 1, 0.85))
-    sub_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
-    sub_lbl.position.y = 220
-    add_child(sub_lbl)
-    hint_lbl = make_label("Press SPACE or tap the screen to race", 26, Color(1, 0.4, 0.6))
-    hint_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
-    hint_lbl.position.y = 330
-    add_child(hint_lbl)
-    count_lbl = make_label("", 120, Color(1, 1, 1))
-    count_lbl.set_anchors_preset(Control.PRESET_CENTER)
-    count_lbl.visible = false
-    add_child(count_lbl)
-    flash_lbl = make_label("", 34, Color(0.4, 1.0, 1.0))
-    flash_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
-    flash_lbl.position.y = 380
-    flash_lbl.visible = false
-    add_child(flash_lbl)
-    result_lbl = make_label("", 40, Color(1, 1, 1))
-    result_lbl.set_anchors_preset(Control.PRESET_CENTER)
-    result_lbl.visible = false
-    add_child(result_lbl)
-    paused_lbl = make_label("PAUSED — ESC to resume", 34, Color(1, 1, 1))
-    paused_lbl.set_anchors_preset(Control.PRESET_CENTER)
-    paused_lbl.visible = false
-    add_child(paused_lbl)
-    speed_lbl = make_label("", 30, Color(1, 1, 1))
-    speed_lbl.position = Vector2(1120, 640)
-    add_child(speed_lbl)
-    lap_lbl = make_label("", 22, Color(1, 1, 1, 0.9))
-    lap_lbl.position = Vector2(30, 660)
-    add_child(lap_lbl)
-    pos_lbl = make_label("", 24, Color(1, 0.85, 0.3))
-    pos_lbl.position = Vector2(30, 20)
-    add_child(pos_lbl)
-    time_lbl = make_label("", 22, Color(1, 1, 1, 0.9))
-    time_lbl.position = Vector2(1020, 20)
-    add_child(time_lbl)
+	painter = HUDPainter.new()
+	painter.set_anchors_preset(Control.PRESET_FULL_RECT)
+	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	painter.paint_cb = Callable(self, "hud_paint")
+	add_child(painter)
+
+	title_lbl = make_label("NITRO RUSH", 74, Color(1.0, 0.78, 0.16))
+	title_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	title_lbl.position.y = 140
+	add_child(title_lbl)
+	sub_lbl = make_label("K A M P A L A", 30, Color(0.25, 0.95, 0.72))
+	sub_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	sub_lbl.position.y = 220
+	add_child(sub_lbl)
+	hint_lbl = make_label("The fastest way out of Katwe is sideways", 22, Color(1, 1, 1, 0.80))
+	hint_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	hint_lbl.position.y = 330
+	add_child(hint_lbl)
+	count_lbl = make_label("", 120, Color(1, 1, 1))
+	count_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	count_lbl.visible = false
+	add_child(count_lbl)
+	flash_lbl = make_label("", 34, Color(0.4, 1.0, 1.0))
+	flash_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	flash_lbl.position.y = 380
+	flash_lbl.visible = false
+	add_child(flash_lbl)
+	result_lbl = make_label("", 40, Color(1, 1, 1))
+	result_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	result_lbl.visible = false
+	add_child(result_lbl)
+	paused_lbl = make_label("PAUSED — ESC to resume", 34, Color(1, 1, 1))
+	paused_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	paused_lbl.visible = false
+	add_child(paused_lbl)
+	speed_lbl = make_label("", 30, Color(1, 1, 1))
+	speed_lbl.position = Vector2(1120, 640)
+	add_child(speed_lbl)
+	lap_lbl = make_label("", 22, Color(1, 1, 1, 0.9))
+	lap_lbl.position = Vector2(30, 660)
+	add_child(lap_lbl)
+	pos_lbl = make_label("", 24, Color(1, 0.85, 0.3))
+	pos_lbl.position = Vector2(30, 20)
+	add_child(pos_lbl)
+	time_lbl = make_label("", 22, Color(1, 1, 1, 0.9))
+	time_lbl.position = Vector2(1020, 20)
+	add_child(time_lbl)
 
 func hud_paint(c: Control) -> void:
-    if state == GState.RACE or state == GState.COUNTDOWN:
-        draw_touch_buttons(c)
-        if player != null:
-            draw_nitro_meter(c, player)
+	draw_story_banner(c, get_process_delta_time())
+	draw_dialogue(c)
+	if state == GState.RACE or state == GState.COUNTDOWN:
+		draw_touch_buttons(c)
+		if player != null:
+			draw_nitro_meter(c, player)
 
 func layout_buttons(vp: Vector2) -> void:
-    var s := vp.y / 720.0
-    btn_rects["NITRO"] = Rect2(vp.x - 190.0 * s, vp.y - 180.0 * s, 150.0 * s, 150.0 * s)
-    btn_rects["DRIFT"] = Rect2(vp.x - 360.0 * s, vp.y - 160.0 * s, 130.0 * s, 130.0 * s)
-    btn_rects["BRAKE"] = Rect2(vp.x - 360.0 * s, vp.y - 300.0 * s, 130.0 * s, 100.0 * s)
-    btn_rects["<"] = Rect2(30.0 * s, vp.y - 150.0 * s, 130.0 * s, 130.0 * s)
-    btn_rects[">"] = Rect2(180.0 * s, vp.y - 150.0 * s, 130.0 * s, 130.0 * s)
+	var s := vp.y / 720.0
+	btn_rects["NITRO"] = Rect2(vp.x - 190.0 * s, vp.y - 180.0 * s, 150.0 * s, 150.0 * s)
+	btn_rects["DRIFT"] = Rect2(vp.x - 360.0 * s, vp.y - 160.0 * s, 130.0 * s, 130.0 * s)
+	btn_rects["BRAKE"] = Rect2(vp.x - 360.0 * s, vp.y - 300.0 * s, 130.0 * s, 100.0 * s)
+	btn_rects["<"] = Rect2(30.0 * s, vp.y - 150.0 * s, 130.0 * s, 130.0 * s)
+	btn_rects[">"] = Rect2(180.0 * s, vp.y - 150.0 * s, 130.0 * s, 130.0 * s)
 
 func draw_touch_buttons(c: Control) -> void:
-    if not DisplayServer.is_touchscreen_available():
-        return
-    var vp := c.get_viewport_rect().size
-    layout_buttons(vp)
-    var s := vp.y / 720.0
-    for key in btn_rects:
-        var r: Rect2 = btn_rects[key]
-        var held: bool = btn.get(key, false)
-        var col := Color(0.3, 0.9, 1.0, 0.22)
-        if held:
-            col = Color(1.0, 0.3, 0.5, 0.55)
-        c.draw_rect(r, col)
-        c.draw_rect(r, Color(1, 1, 1, 0.5), false, 2.0)
-        c.draw_string(ThemeDB.fallback_font, r.position + Vector2(12.0 * s, r.size.y * 0.5 + 10.0 * s), str(key), HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 24.0 * s, int(24.0 * s), Color(1, 1, 1, 0.9))
+	if not DisplayServer.is_touchscreen_available():
+		return
+	var vp := c.get_viewport_rect().size
+	layout_buttons(vp)
+	var s := vp.y / 720.0
+	for key in btn_rects:
+		var r: Rect2 = btn_rects[key]
+		var held: bool = btn.get(key, false)
+		var col := Color(0.3, 0.9, 1.0, 0.22)
+		if held:
+			col = Color(1.0, 0.3, 0.5, 0.55)
+		c.draw_rect(r, col)
+		c.draw_rect(r, Color(1, 1, 1, 0.5), false, 2.0)
+		c.draw_string(ThemeDB.fallback_font, r.position + Vector2(12.0 * s, r.size.y * 0.5 + 10.0 * s), str(key), HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 24.0 * s, int(24.0 * s), Color(1, 1, 1, 0.9))
 
 func draw_nitro_meter(c: Control, p: CarState) -> void:
-    var vp: Vector2 = c.get_viewport_rect().size
-    var s := vp.y / 720.0
-    var w := 400.0 * s
-    var r := Rect2(vp.x * 0.5 - w * 0.5, vp.y - 80.0 * s, w, 34.0 * s)
-    c.draw_rect(r.grow(3.0 * s), Color(0, 0, 0, 0.5))
-    var fill := Rect2(r.position, Vector2(r.size.x * clamp(p.nitro, 0.0, 1.0), r.size.y))
-    var col := Color(0.2, 0.8, 1.0)
-    if p.nitro >= 0.999:
-        col = Color(1.0, 0.5, 0.1)
-    c.draw_rect(fill, col)
-    c.draw_rect(r, Color(1, 1, 1, 0.8), false, 2.0)
-    c.draw_string(ThemeDB.fallback_font, r.position + Vector2(10.0 * s, 24.0 * s), "NITRO", HORIZONTAL_ALIGNMENT_LEFT, -1, int(18.0 * s), Color(1, 1, 1, 0.9))
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var w := 400.0 * s
+	var r := Rect2(vp.x * 0.5 - w * 0.5, vp.y - 80.0 * s, w, 34.0 * s)
+	c.draw_rect(r.grow(3.0 * s), Color(0, 0, 0, 0.5))
+	var fill := Rect2(r.position, Vector2(r.size.x * clamp(p.nitro, 0.0, 1.0), r.size.y))
+	var col := Color(0.2, 0.8, 1.0)
+	if p.nitro >= 0.999:
+		col = Color(1.0, 0.5, 0.1)
+	c.draw_rect(fill, col)
+	c.draw_rect(r, Color(1, 1, 1, 0.8), false, 2.0)
+	c.draw_string(ThemeDB.fallback_font, r.position + Vector2(10.0 * s, 24.0 * s), "NITRO", HORIZONTAL_ALIGNMENT_LEFT, -1, int(18.0 * s), Color(1, 1, 1, 0.9))
 
 # ============================================================
 #  Input
 # ============================================================
 func _input(event: InputEvent) -> void:
-    if event is InputEventKey and event.pressed and not event.echo:
-        match event.keycode:
-            KEY_ESCAPE:
-                if state == GState.RACE or state == GState.COUNTDOWN:
-                    paused = not paused
-                    paused_lbl.visible = paused
-                    get_tree().paused = paused
-            KEY_SPACE:
-                if state == GState.MENU:
-                    start_race()
-                elif state == GState.FINISH:
-                    restart()
-            KEY_ENTER, KEY_R:
-                if state == GState.FINISH:
-                    restart()
-    if event is InputEventMouseButton and event.pressed:
-        if state == GState.MENU:
-            start_race()
-        elif state == GState.FINISH:
-            restart()
-    if event is InputEventScreenTouch:
-        if state == GState.MENU:
-            start_race()
-        elif state == GState.FINISH:
-            restart()
-        else:
-            handle_touch(event.index, event.pressed, event.position)
-    if event is InputEventScreenDrag:
-        handle_touch(event.index, true, event.position)
+	# dialogue takes priority over every other input
+	if dialogue_active:
+		var tapped := false
+		if event is InputEventKey and event.pressed and not event.echo:
+			tapped = true
+		elif event is InputEventMouseButton and event.pressed:
+			tapped = true
+		elif event is InputEventScreenTouch and event.pressed:
+			tapped = true
+		if tapped:
+			advance_dialogue()
+			get_viewport().set_input_as_handled()
+			return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_ESCAPE:
+				if state == GState.RACE or state == GState.COUNTDOWN:
+					paused = not paused
+					paused_lbl.visible = paused
+					get_tree().paused = paused
+			KEY_SPACE:
+				if state == GState.MENU:
+					begin_story()
+				elif state == GState.FINISH:
+					restart()
+			KEY_ENTER, KEY_R:
+				if state == GState.FINISH:
+					restart()
+	if event is InputEventMouseButton and event.pressed:
+		if state == GState.MENU:
+			begin_story()
+		elif state == GState.FINISH:
+			restart()
+	if event is InputEventScreenTouch:
+		if state == GState.MENU:
+			start_race()
+		elif state == GState.FINISH:
+			restart()
+		else:
+			handle_touch(event.index, event.pressed, event.position)
+	if event is InputEventScreenDrag:
+		handle_touch(event.index, true, event.position)
 
 func handle_touch(index: int, pressed: bool, pos: Vector2) -> void:
-    layout_buttons(get_viewport().get_visible_rect().size)
-    if pressed:
-        var hit := ""
-        for key in btn_rects:
-            if btn_rects[key].has_point(pos):
-                hit = key
-                break
-        if hit != "":
-            touch_map[index] = hit
-            btn[hit] = true
-    else:
-        var key = touch_map.get(index, null)
-        if key != null:
-            btn[key] = false
-            touch_map.erase(index)
+	layout_buttons(get_viewport().get_visible_rect().size)
+	if pressed:
+		var hit := ""
+		for key in btn_rects:
+			if btn_rects[key].has_point(pos):
+				hit = key
+				break
+		if hit != "":
+			touch_map[index] = hit
+			btn[hit] = true
+	else:
+		var key = touch_map.get(index, null)
+		if key != null:
+			btn[key] = false
+			touch_map.erase(index)
 
 func steer_input() -> float:
-    var s := 0.0
-    if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-        s -= 1.0
-    if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-        s += 1.0
-    if btn.get("<", false):
-        s -= 1.0
-    if btn.get(">", false):
-        s += 1.0
-    return clamp(s, -1.0, 1.0)
+	var s := 0.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		s -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		s += 1.0
+	if btn.get("<", false):
+		s -= 1.0
+	if btn.get(">", false):
+		s += 1.0
+	return clamp(s, -1.0, 1.0)
 
 func drift_held() -> bool:
-    return Input.is_key_pressed(KEY_SHIFT) or btn.get("DRIFT", false)
+	return Input.is_key_pressed(KEY_SHIFT) or btn.get("DRIFT", false)
 
 func nitro_held() -> bool:
-    return Input.is_key_pressed(KEY_SPACE) or btn.get("NITRO", false)
+	return Input.is_key_pressed(KEY_SPACE) or btn.get("NITRO", false)
 
 func brake_held() -> bool:
-    return Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or btn.get("BRAKE", false)
+	return Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or btn.get("BRAKE", false)
 
 # ============================================================
 #  Race flow
 # ============================================================
+func begin_story() -> void:
+	on_race_start()
+
 func start_race() -> void:
-    state = GState.COUNTDOWN
-    state_t = 0.0
-    race_time = 0.0
-    count_lbl.visible = true
-    count_lbl.modulate = Color(1, 1, 1)
-    title_lbl.visible = false
-    sub_lbl.visible = false
-    hint_lbl.visible = false
-    result_lbl.visible = false
-    for c in cars:
-        c.lap_start = 0.0
-        c.speed = 0.0
-        c.nitro = 0.3
-        c.drifting = false
-        c.drift_time = 0.0
-        c.finished = false
-        c.lap = 1
+	state = GState.COUNTDOWN
+	state_t = 0.0
+	race_time = 0.0
+	count_lbl.visible = true
+	count_lbl.modulate = Color(1, 1, 1)
+	title_lbl.visible = false
+	sub_lbl.visible = false
+	hint_lbl.visible = false
+	result_lbl.visible = false
+	for c in cars:
+		c.lap_armed = false
+		c.lap_start = 0.0
+		c.speed = 0.0
+		c.nitro = 0.3
+		c.drifting = false
+		c.drift_time = 0.0
+		c.finished = false
+		c.lap = 0
 
 func flash(txt: String, t: float) -> void:
-    flash_lbl.text = txt
-    flash_lbl.visible = true
-    flash_lbl.modulate.a = 1.0
-    flash_t = t
+	flash_lbl.text = txt
+	flash_lbl.visible = true
+	flash_lbl.modulate.a = 1.0
+	flash_t = t
 
 func restart() -> void:
-    get_tree().paused = false
-    paused = false
-    paused_lbl.visible = false
-    result_lbl.visible = false
-    build_cars()
-    race_time = 0.0
-    state = GState.MENU
-    title_lbl.visible = true
-    sub_lbl.visible = true
-    hint_lbl.visible = true
-    count_lbl.visible = false
+	get_tree().paused = false
+	paused = false
+	paused_lbl.visible = false
+	result_lbl.visible = false
+	build_cars()
+	race_time = 0.0
+	state = GState.MENU
+	title_lbl.visible = true
+	sub_lbl.visible = true
+	hint_lbl.visible = true
+	count_lbl.visible = false
 
 # ============================================================
 #  Simulation
 # ============================================================
 func _process(delta: float) -> void:
-    if paused:
-        return
-    menu_t += delta
-    if state == GState.MENU:
-        orbit_camera_menu(delta)
-    elif state == GState.COUNTDOWN:
-        state_t += delta
-        update_countdown()
-        for c in cars:
-            update_visuals(c)
-        follow_camera(delta, true)
-    elif state == GState.RACE:
-        race_time += delta
-        for c in cars:
-            if c.is_player:
-                step_player(c, delta)
-            else:
-                step_ai(c, delta)
-            update_visuals(c)
-        follow_camera(delta, false)
-        check_finish_order()
-        step_puffs(delta)
-    elif state == GState.FINISH:
-        state_t += delta
-        for c in cars:
-            if not c.finished:
-                step_ai(c, delta)
-            update_visuals(c)
-        follow_camera(delta, false)
-        step_puffs(delta)
-    if flash_t > 0.0:
-        flash_t -= delta
-        flash_lbl.modulate.a = clamp(flash_t, 0.0, 1.0)
-        if flash_t <= 0.0:
-            flash_lbl.visible = false
-    if audio_engine != null and player != null:
-        var vol := -30.0 + 16.0 * clamp(player.speed / MAX_SPEED, 0.0, 1.4)
-        audio_engine.volume_db = lerpf(audio_engine.volume_db, vol, delta * 4.0)
-    if shake > 0.0:
-        shake = max(0.0, shake - delta * 2.5)
-    update_hud()
-    painter.queue_redraw()
+	if paused:
+		return
+	tick_dialogue(delta)
+	tick_story_audio(delta)
+	if dialogue_active:
+		menu_t += delta
+		if state == GState.MENU:
+			orbit_camera_menu(delta)
+		update_hud()
+		painter.queue_redraw()
+		return
+	menu_t += delta
+	if state == GState.MENU:
+		orbit_camera_menu(delta)
+	elif state == GState.COUNTDOWN:
+		state_t += delta
+		update_countdown()
+		for c in cars:
+			update_visuals(c)
+		follow_camera(delta, true)
+	elif state == GState.RACE:
+		race_time += delta
+		for c in cars:
+			if c.is_player:
+				step_player(c, delta)
+			else:
+				step_ai(c, delta)
+			update_visuals(c)
+		follow_camera(delta, false)
+		check_finish_order()
+		step_puffs(delta)
+	elif state == GState.FINISH:
+		state_t += delta
+		for c in cars:
+			if not c.finished:
+				step_ai(c, delta)
+			update_visuals(c)
+		follow_camera(delta, false)
+		step_puffs(delta)
+	if flash_t > 0.0:
+		flash_t -= delta
+		flash_lbl.modulate.a = clamp(flash_t, 0.0, 1.0)
+		if flash_t <= 0.0:
+			flash_lbl.visible = false
+	if audio_engine != null and player != null:
+		var vol: float = -30.0 + 16.0 * clampf(player.speed / MAX_SPEED, 0.0, 1.4)
+		audio_engine.volume_db = lerpf(audio_engine.volume_db, vol, delta * 4.0)
+	if shake > 0.0:
+		shake = max(0.0, shake - delta * 2.5)
+	update_hud()
+	painter.queue_redraw()
 
 func update_countdown() -> void:
-    var rem := go_timer - state_t
-    if rem > 2.4:
-        count_lbl.text = "3"
-    elif rem > 1.2:
-        count_lbl.text = "2"
-    elif rem > 0.4:
-        count_lbl.text = "1"
-    else:
-        count_lbl.text = "GO!"
-        count_lbl.modulate = Color(0.3, 1.0, 0.4)
-    if state_t >= go_timer:
-        state = GState.RACE
-        race_time = 0.0
-        for c in cars:
-            c.lap_start = 0.0
+	var rem := go_timer - state_t
+	var shown := ""
+	if rem > 2.4:
+		shown = "3"
+	elif rem > 1.2:
+		shown = "2"
+	elif rem > 0.4:
+		shown = "1"
+	else:
+		shown = "GO!"
+		count_lbl.modulate = Color(0.3, 1.0, 0.4)
+	if count_lbl.text != shown:
+		if shown == "GO!":
+			play_action("res://assets/sfx/countdown_go.wav", -5.0)
+		else:
+			play_action("res://assets/sfx/countdown_beep.wav", -9.0)
+	count_lbl.text = shown
+	if state_t >= go_timer:
+		state = GState.RACE
+		race_time = 0.0
+		for c in cars:
+			c.lap_start = 0.0
 
 func step_player(p: CarState, delta: float) -> void:
-    if p.finished:
-        step_coast(p, delta)
-        return
-    var steer := steer_input()
-    var boosting := false
-    if nitro_held() and p.nitro > 0.0:
-        boosting = true
-        p.nitro = max(0.0, p.nitro - NITRO_DRAIN * delta)
-        if not audio_nitro.playing:
-            audio_nitro.play()
-    var want_drift := drift_held() and absf(steer) > 0.1 and p.speed > 14.0
-    if want_drift and not p.drifting:
-        p.drifting = true
-        p.drift_time = 0.0
-    if p.drifting:
-        if drift_held() and p.speed > 10.0:
-            p.drift_time += delta
-            p.nitro = min(1.0, p.nitro + DRIFT_FILL * delta)
-        else:
-            p.drifting = false
-            if p.drift_time > 0.9:
-                p.speed = min(p.speed + 9.0, NITRO_SPEED)
-                flash("DRIFT BOOST!", 0.9)
-                shake = 0.4
-            p.drift_time = 0.0
-    var target := MAX_SPEED
-    if boosting:
-        target = NITRO_SPEED
-        shake = max(shake, 0.25)
-    if brake_held():
-        p.speed = max(0.0, p.speed - 30.0 * delta)
-    else:
-        p.speed = move_toward(p.speed, target, ACCEL * delta * (1.6 if boosting else 1.0))
-    if p.drifting:
-        p.speed = min(p.speed, MAX_SPEED * 0.85)
-    var rate := DRIFT_TURN_RATE if p.drifting else TURN_RATE
-    rate *= clamp(p.speed / 12.0, 0.35, 1.0)
-    p.heading += steer * rate * delta
-    advance(p, delta, boosting)
-    p.flame_l.visible = boosting
-    p.flame_r.visible = boosting
+	if p.finished:
+		step_coast(p, delta)
+		return
+	var steer := steer_input()
+	var boosting := false
+	if nitro_held() and p.nitro > 0.0:
+		boosting = true
+		p.nitro = max(0.0, p.nitro - NITRO_DRAIN * delta)
+		if not audio_nitro.playing:
+			audio_nitro.play()
+	var want_drift := drift_held() and absf(steer) > 0.1 and p.speed > 14.0
+	if want_drift and not p.drifting:
+		p.drifting = true
+		p.drift_time = 0.0
+	if p.drifting:
+		if drift_held() and p.speed > 10.0:
+			p.drift_time += delta
+			p.nitro = min(1.0, p.nitro + DRIFT_FILL * delta)
+		else:
+			p.drifting = false
+			if p.drift_time > 0.9:
+				p.speed = min(p.speed + 9.0, NITRO_SPEED)
+				flash("DRIFT BOOST!", 0.9)
+				shake = 0.4
+			p.drift_time = 0.0
+	var target := MAX_SPEED
+	if boosting:
+		target = NITRO_SPEED
+		shake = max(shake, 0.25)
+	if brake_held():
+		p.speed = max(0.0, p.speed - 30.0 * delta)
+	else:
+		p.speed = move_toward(p.speed, target, ACCEL * delta * (1.6 if boosting else 1.0))
+	if p.drifting:
+		p.speed = min(p.speed, MAX_SPEED * 0.85)
+	var rate := DRIFT_TURN_RATE if p.drifting else TURN_RATE
+	rate *= clamp(p.speed / 12.0, 0.35, 1.0)
+	p.heading += steer * rate * delta
+	advance(p, delta, boosting)
+	p.flame_l.visible = boosting
+	p.flame_r.visible = boosting
 
 func step_coast(p: CarState, delta: float) -> void:
-    p.speed = move_toward(p.speed, MAX_SPEED * 0.5, ACCEL * delta)
-    advance(p, delta, false)
-    p.flame_l.visible = false
-    p.flame_r.visible = false
+	p.speed = move_toward(p.speed, MAX_SPEED * 0.5, ACCEL * delta)
+	advance(p, delta, false)
+	p.flame_l.visible = false
+	p.flame_r.visible = false
+
+## Shortest signed angle from b to a, wrapped into [-PI, PI].
+func angle_diff(a: float, b: float) -> float:
+	return wrapf(a - b, -PI, PI)
+
 
 func step_ai(c: CarState, delta: float) -> void:
-    var gap: float = player.prog - c.prog
-    var bias := clamp(gap / 60.0, -0.12, 0.18)
-    var target: float = c.ai_speed * (1.0 + bias)
-    c.speed = move_toward(c.speed, target, 18.0 * delta)
-    var look_d: float = clamp(c.speed * 0.55, 8.0, 60.0)
-    var pt := point_at_distance(c.prog + look_d)
-    var idx := index_at_distance(c.prog + look_d)
-    pt += right_of(idx) * c.ai_offset
-    var want := atan2(pt.x - c.pos.x, pt.z - c.pos.z)
-    var diff := angle_diff(want, c.heading)
-    c.heading += clamp(diff, -2.2 * delta, 2.2 * delta)
-    advance(c, delta, false)
+	var gap: float = player.prog - c.prog
+	var bias: float = clampf(gap / 60.0, -0.12, 0.18)
+	var target: float = c.ai_speed * (1.0 + bias)
+	c.speed = move_toward(c.speed, target, 18.0 * delta)
+	var look_d: float = clamp(c.speed * 0.55, 8.0, 60.0)
+	var pt := point_at_distance(c.prog + look_d)
+	var idx := index_at_distance(c.prog + look_d)
+	pt += right_of(idx) * c.ai_offset
+	var want := atan2(pt.x - c.pos.x, pt.z - c.pos.z)
+	var diff: float = angle_diff(want, c.heading)
+	c.heading += clamp(diff, -2.2 * delta, 2.2 * delta)
+	advance(c, delta, false)
 
 func advance(c: CarState, delta: float, boosting: bool) -> void:
-    var dir := Vector3(sin(c.heading), 0.0, cos(c.heading))
-    c.pos += dir * c.speed * delta
-    var idx := index_at_distance(c.prog + c.speed * delta)
-    var cl := point_at_distance(c.prog + c.speed * delta)
-    var r := Vector3(-track_tan[idx].z, 0.0, track_tan[idx].x)
-    var lat := (c.pos - cl).dot(r)
-    if absf(lat) > ROAD_HALF - 1.2:
-        c.pos = cl + r * signf(lat) * (ROAD_HALF - 1.2)
-        if c.is_player and c.speed > 25.0:
-            shake = max(shake, 0.3)
-    c.seg = idx
-    c.prev_prog = c.prog
-    c.prog = fposmod(c.prog + c.speed * delta, track_len)
-    if c.prev_prog > track_len * 0.75 and c.prog < track_len * 0.25:
-        on_lap(c)
-    if boosting and c.is_player:
-        c.smoke_t -= delta
-        if c.smoke_t <= 0.0:
-            c.smoke_t = 0.05
-            spawn_puff(c.pos)
+	var dir := Vector3(sin(c.heading), 0.0, cos(c.heading))
+	c.pos += dir * c.speed * delta
+	var idx := index_at_distance(c.prog + c.speed * delta)
+	var cl := point_at_distance(c.prog + c.speed * delta)
+	var r := Vector3(-track_tan[idx].z, 0.0, track_tan[idx].x)
+	var lat := (c.pos - cl).dot(r)
+	if absf(lat) > ROAD_HALF - 1.2:
+		c.pos = cl + r * signf(lat) * (ROAD_HALF - 1.2)
+		if c.is_player and c.speed > 25.0:
+				shake = max(shake, 0.3)
+	c.seg = idx
+	c.prev_prog = c.prog
+	c.prog = fposmod(c.prog + c.speed * delta, track_len)
+	if c.prev_prog > track_len * 0.75 and c.prog < track_len * 0.25:
+		# The grid sits behind the start line, so the first crossing only
+		# *starts* the race. Without this every car was handed a free lap.
+		if not c.lap_armed:
+			c.lap_armed = true
+		else:
+			on_lap(c)
+	if boosting and c.is_player:
+		c.smoke_t -= delta
+		if c.smoke_t <= 0.0:
+			c.smoke_t = 0.05
+			spawn_puff(c.pos)
 
 func on_lap(c: CarState) -> void:
-    c.lap += 1
-    if c.lap > TOTAL_LAPS and not c.finished:
-        c.finished = true
-        c.total_time = race_time
-        if c.is_player:
-            finish_player()
-    elif c.is_player and not c.finished:
-        var lt := race_time - c.lap_start
-        if c.best_lap < 0.0 or lt < c.best_lap:
-            c.best_lap = lt
-        c.lap_start = race_time
-        flash("LAP %d / %d" % [c.lap, TOTAL_LAPS], 1.0)
+	c.lap += 1
+	if c.lap >= TOTAL_LAPS and not c.finished:
+		c.finished = true
+		c.total_time = race_time
+		if c.is_player:
+			finish_player()
+	elif c.is_player and not c.finished:
+		var lt := race_time - c.lap_start
+		if c.best_lap < 0.0 or lt < c.best_lap:
+			c.best_lap = lt
+		c.lap_start = race_time
+		flash("LAP %d / %d" % [c.lap + 1, TOTAL_LAPS], 1.0)
 
 func check_finish_order() -> void:
-    var order := cars.duplicate()
-    order.sort_custom(func(a, b):
-        if a.lap != b.lap:
-            return a.lap > b.lap
-        return a.prog > b.prog)
-    for i in order.size():
-        if order[i].is_player:
-            finish_rank = i + 1
-            break
+	var order := cars.duplicate()
+	order.sort_custom(func(a, b):
+		if a.lap != b.lap:
+			return a.lap > b.lap
+		return a.prog > b.prog)
+	for i in order.size():
+		if order[i].is_player:
+			finish_rank = i + 1
+			break
 
 func finish_player() -> void:
-    state = GState.FINISH
-    state_t = 0.0
-    var names := ["1st", "2nd", "3rd", "4th", "5th"]
-    var txt := "%s PLACE!" % names[clamp(finish_rank - 1, 0, 4)]
-    if player.best_lap >= 0.0:
-        txt += "\nBest lap: %.2fs" % player.best_lap
-    txt += "\nTotal: %.2fs" % player.total_time
-    txt += "\n\nPress SPACE or tap to race again"
-    result_lbl.text = txt
-    result_lbl.visible = true
-    count_lbl.visible = false
+	state = GState.FINISH
+	play_action("res://assets/sfx/reward.wav", -5.0)
+	after_finish(finish_rank == 1)
+	state_t = 0.0
+	var names := ["1st", "2nd", "3rd", "4th", "5th"]
+	var txt := "%s PLACE!" % names[clamp(finish_rank - 1, 0, 4)]
+	if player.best_lap >= 0.0:
+		txt += "\nBest lap: %.2fs" % player.best_lap
+	txt += "\nTotal: %.2fs" % player.total_time
+	txt += "\n\nPress SPACE or tap to race again"
+	result_lbl.text = txt
+	result_lbl.visible = true
+	count_lbl.visible = false
 
 # ============================================================
 #  Camera
 # ============================================================
 func orbit_camera_menu(delta: float) -> void:
-    var a := menu_t * 0.15
-    var c0 := track_pts[0]
-    cam.position = Vector3(c0.x + cos(a) * 70.0, 34.0, c0.z + sin(a) * 70.0)
-    cam.look_at(c0, Vector3.UP)
+	if cam_override:
+		return
+	var a := menu_t * 0.15
+	var c0 := track_pts[0]
+	cam.position = Vector3(c0.x + cos(a) * 70.0, 34.0, c0.z + sin(a) * 70.0)
+	cam.look_at(c0, Vector3.UP)
 
 func follow_camera(delta: float, fixed: bool) -> void:
-    if player == null:
-        return
-    var target_fov := 68.0 + clamp(player.speed / MAX_SPEED, 0.0, 1.5) * 10.0
-    if nitro_held() and player.nitro > 0.0:
-        target_fov += 12.0
-    cam.fov = lerpf(cam.fov, target_fov, delta * 5.0)
-    var back := 12.0 if fixed else 9.5
-    var dir := Vector3(sin(player.heading), 0.0, cos(player.heading))
-    var want := player.pos + dir * -back + Vector3(0, 4.2, 0)
-    cam.position = cam.position.lerp(want, clamp(delta * 8.0, 0.0, 1.0))
-    var look := player.pos + dir * 8.0 + Vector3(0, 1.5, 0)
-    if shake > 0.01:
-        look += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * shake * 0.8
-        cam.position += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * shake * 0.4
-    cam.look_at(look, Vector3.UP)
+	if cam_override:
+		return
+	if player == null:
+		return
+	var target_fov: float = 68.0 + clampf(player.speed / MAX_SPEED, 0.0, 1.5) * 10.0
+	if nitro_held() and player.nitro > 0.0:
+		target_fov += 12.0
+	cam.fov = lerpf(cam.fov, target_fov, delta * 5.0)
+	var back := 12.0 if fixed else 9.5
+	var dir := Vector3(sin(player.heading), 0.0, cos(player.heading))
+	var want := player.pos + dir * -back + Vector3(0, 4.2, 0)
+	cam.position = cam.position.lerp(want, clamp(delta * 8.0, 0.0, 1.0))
+	var look := player.pos + dir * 8.0 + Vector3(0, 1.5, 0)
+	if shake > 0.01:
+		look += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * shake * 0.8
+		cam.position += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * shake * 0.4
+	cam.look_at(look, Vector3.UP)
 
 # ============================================================
-#  Per-car visuals
+#  Per-car visuals + smoke puffs
 # ============================================================
 func update_visuals(c: CarState) -> void:
-    if c.node == null or not is_instance_valid(c.node):
-        return
-    c.node.position = c.pos
-    c.node.rotation.y = c.heading
-    var steer_vis := 0.0
-    if c.is_player and state == GState.RACE:
-        steer_vis = steer_input()
-    for ch in c.node.get_children():
-        if ch is MeshInstance3D and ch.has_meta("front"):
-            ch.rotation.y = lerpf(ch.rotation.y, steer_vis * 0.45, 0.3)
+	if c.node == null or not is_instance_valid(c.node):
+		return
+	c.node.position = c.pos
+	c.node.rotation.y = c.heading
+	var steer_vis := 0.0
+	if c.is_player and state == GState.RACE:
+		steer_vis = steer_input()
+	for ch in c.node.get_children():
+		if ch is MeshInstance3D and ch.has_meta("front"):
+			ch.rotation.y = lerpf(ch.rotation.y, steer_vis * 0.45, 0.3)
 
 func update_all_visuals() -> void:
-    for c in cars:
-        update_visuals(c)
+	for c in cars:
+		update_visuals(c)
 
-# ============================================================
-#  Smoke puffs (nitro trail)
-# ============================================================
 func spawn_puff(pos: Vector3) -> void:
-    var m := MeshInstance3D.new()
-    var sm := SphereMesh.new()
-    sm.radius = 0.35
-    sm.height = 0.7
-    var mat := StandardMaterial3D.new()
-    mat.albedo_color = Color(0.4, 0.7, 1.0, 0.5)
-    mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-    mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    mat.emission_enabled = true
-    mat.emission = Color(0.2, 0.5, 1.0)
-    sm.material = mat
-    m.mesh = sm
-    m.position = pos + Vector3(0, 0.5, 0)
-    add_child(m)
-    puffs.append({ "node": m, "life": 0.5 })
+	var m := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.35
+	sm.height = 0.7
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.4, 0.7, 1.0, 0.5)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.emission_enabled = true
+	mat.emission = Color(0.2, 0.5, 1.0)
+	sm.material = mat
+	m.mesh = sm
+	m.position = pos + Vector3(0, 0.5, 0)
+	add_child(m)
+	puffs.append({ "node": m, "life": 0.5 })
 
 func step_puffs(delta: float) -> void:
-    var dead := []
-    for p in puffs:
-        p["life"] -= delta
-        var n: MeshInstance3D = p["node"]
-        if p["life"] <= 0.0 or not is_instance_valid(n):
-            n.queue_free()
-            dead.append(p)
-        else:
-            var k := 1.0 - p["life"] / 0.5
-            n.scale = Vector3.ONE * (1.0 + k * 2.0)
-            var mat: StandardMaterial3D = n.get_active_material(0)
-            if mat != null:
-                mat.albedo_color.a = clamp(p["life"] / 0.5, 0.0, 1.0) * 0.5
-    for p in dead:
-        puffs.erase(p)
+	var dead := []
+	for p in puffs:
+		p["life"] -= delta
+		var n: MeshInstance3D = p["node"]
+		if p["life"] <= 0.0 or not is_instance_valid(n):
+			n.queue_free()
+			dead.append(p)
+		else:
+			var k: float = 1.0 - float(p["life"]) / 0.5
+			n.scale = Vector3.ONE * (1.0 + k * 2.0)
+			var mat: StandardMaterial3D = n.get_active_material(0)
+			if mat != null:
+					mat.albedo_color.a = clamp(p["life"] / 0.5, 0.0, 1.0) * 0.5
+	for p in dead:
+		puffs.erase(p)
 
 # ============================================================
-#  HUD text update
+#  HUD text
 # ============================================================
 func update_hud() -> void:
-    if player == null:
-        return
-    speed_lbl.text = "%d km/h" % int(round(player.speed * 3.6))
-    if state == GState.RACE or state == GState.COUNTDOWN:
-        lap_lbl.text = "LAP %d / %d" % [clamp(player.lap, 1, TOTAL_LAPS), TOTAL_LAPS]
-        pos_lbl.text = "%s of %d" % [ordinal(finish_rank), cars.size()]
-        var t: float = race_time - player.lap_start
-        if state == GState.COUNTDOWN:
-            t = 0.0
-        time_lbl.text = "%.1f s" % maxf(t, 0.0)
-    else:
-        lap_lbl.text = ""
-        pos_lbl.text = ""
-        time_lbl.text = ""
+	if player == null:
+		return
+	speed_lbl.text = "%d km/h" % int(round(player.speed * 3.6))
+	if state == GState.RACE or state == GState.COUNTDOWN:
+		lap_lbl.text = "LAP %d / %d" % [clamp(player.lap + 1, 1, TOTAL_LAPS), TOTAL_LAPS]
+		pos_lbl.text = "%s of %d" % [ordinal(finish_rank), cars.size()]
+		var t: float = race_time - player.lap_start
+		if state == GState.COUNTDOWN:
+			t = 0.0
+		time_lbl.text = "%.1f s" % maxf(t, 0.0)
+	else:
+		lap_lbl.text = ""
+		pos_lbl.text = ""
+		time_lbl.text = ""
 
 func ordinal(n: int) -> String:
-    match n % 10:
-        1:
-            return "%dst" % n
-        2:
-            return "%dnd" % n
-        3:
-            return "%drd" % n
-        _:
-            return "%dth" % n
+	match n % 10:
+		1:
+			return "%dst" % n
+		2:
+			return "%dnd" % n
+		3:
+			return "%drd" % n
+		_:
+			return "%dth" % n
+# ============================================================
+#  NITRO RUSH: KAMPALA - fleet manager (part p15)
+#  Loads the 89 CC0 low-poly rally cars in assets/models/cars and turns them
+#  into the game's vehicles, replacing the old box cars.
+#
+#  Source: kayquer/scitizia-frota-64 (CC0 1.0). Wheels are the Roda_* nodes,
+#  the body is Carroceria*, and the baked shadow node is Sombra.
+# ============================================================
+
+const CAR_DIR := "res://assets/models/cars/"
+const CAR_META_PATH := "res://assets/data/cars_meta.json"
+const WHEEL_NODES := {"Roda_DE": "fl", "Roda_DD": "fr", "Roda_TE": "rl", "Roda_TD": "rr"}
+
+# The Ugandan starting grid. Each entry is a real model from the CC0 fleet.
+const GRID := [
+	{"model": "cocada",     "name": "KABALAGALA 1.0",  "color": Color("#3aa8d8")},
+	{"model": "bombom",     "name": "KALERWE 1.3",     "color": Color("#f5c542")},
+	{"model": "dengo",      "name": "OWINO 1.6",       "color": Color("#e8590c")},
+	{"model": "pamonha",    "name": "MUTATU RUNNER",   "color": Color("#1c7ed6")},
+	{"model": "jujuba",     "name": "SSESE 200",       "color": Color("#ae3ec9")},
+	{"model": "agata",      "name": "KIREKA TURBO",    "color": Color("#d6336c")},
+	{"model": "minuano",    "name": "NTINDA GT",       "color": Color("#0ca678")},
+	{"model": "ventania",   "name": "MUNYONYO RS",     "color": Color("#1864ab")},
+	{"model": "redemoinho", "name": "NAMBOOLE R",      "color": Color("#c92a2a")},
+	{"model": "procela",    "name": "EKIBINA TYPE-X",  "color": Color("#862e9c")},
+]
+
+var car_meta := {}
+var loaded_models := {}
+var fleet_ready := false
+
+
+func load_fleet() -> void:
+	_load_meta()
+	# count what actually exists so a missing file never breaks a race
+	var dir := DirAccess.open(CAR_DIR)
+	var available := 0
+	if dir != null:
+		for f in dir.get_files():
+			if f.ends_with(".glb") or f.ends_with(".gltf"):
+				available += 1
+	fleet_ready = available > 0
+	print("[Fleet] %d car models available, %d grid slots" % [available, GRID.size()])
+
+
+func _load_meta() -> void:
+	if not FileAccess.file_exists(CAR_META_PATH):
+		return
+	var f := FileAccess.open(CAR_META_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var data: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(data) != TYPE_DICTIONARY:
+		return
+	for row: Variant in data.get("cars", []):
+		if typeof(row) == TYPE_DICTIONARY:
+			car_meta[str(row.get("file", ""))] = row
+
+
+# ---------------------------------------------------------------- model
+## Entry point used by the base game: real model if we have one, box if not.
+func make_car(color: Color) -> Node3D:
+	if fleet_ready:
+		var built := make_fleet_car(_car_slot, color)
+		_car_slot += 1
+		if built != null:
+			return built
+	_car_slot += 1
+	return make_box_car(color)
+
+
+## Returns a fully built car node using a real GLB when available.
+func make_fleet_car(grid_index: int, fallback_color: Color) -> Node3D:
+	var entry: Dictionary = GRID[grid_index % GRID.size()]
+	var model_name: String = str(entry["model"])
+	var root := Node3D.new()
+
+	var packed := _load_model(model_name)
+	if packed == null:
+		# fall back to the original procedural car so the game never breaks
+		return make_box_car(fallback_color)
+
+	var model: Node3D = packed.instantiate()
+	model.name = "Model"
+	root.add_child(model)
+
+	# The GLB is Y-up and already faces +Z, which matches CarState.heading.
+	var tint: Color = entry.get("color", fallback_color)
+	_apply_livery(model, tint)
+	_hide_baked_shadow(model)
+
+	# Metadata for HUD / handling: real dimensions from the GLB
+	var meta: Dictionary = car_meta.get(model_name + ".glb", {})
+	var size: Dictionary = meta.get("size", {})
+	root.set_meta("car_name", entry["name"])
+	root.set_meta("car_length", float(size.get("l", 4.3)))
+	root.set_meta("car_width", float(size.get("w", 1.9)))
+	root.set_meta("wheels", _wheel_map(model))
+	root.set_meta("wheel_radius", _wheel_radius(model))
+
+	# Nitro flames, repositioned for a real car body
+	_add_flames(root)
+	return root
+
+
+func _load_model(model_name: String) -> PackedScene:
+	if loaded_models.has(model_name):
+		return loaded_models[model_name]
+	for ext: String in [".glb", ".gltf"]:
+		var path: String = CAR_DIR + model_name + ext
+		if ResourceLoader.exists(path):
+			var ps: PackedScene = load(path)
+			loaded_models[model_name] = ps
+			return ps
+	loaded_models[model_name] = null
+	return null
+
+
+## Recolours the body panels only, leaving glass, lights and wheels alone.
+func _apply_livery(model: Node3D, tint: Color) -> void:
+	var seen := {}
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var mesh_inst := mi as MeshInstance3D
+		if mesh_inst.mesh == null:
+			continue
+		for i in mesh_inst.mesh.get_surface_count():
+			var mat: Variant = mesh_inst.get_surface_override_material(i)
+			if mat == null:
+				mat = mesh_inst.mesh.surface_get_material(i)
+			if not (mat is StandardMaterial3D):
+				continue
+			var std := mat as StandardMaterial3D
+			var rname := std.resource_name.to_lower()
+			var is_body := rname.contains("carroceria") or rname.contains("body") or rname.contains("paint")
+			if is_body:
+				var copy: StandardMaterial3D = std.duplicate()
+				var base: Color = copy.albedo_color
+				copy.albedo_color = tint.lerp(base, 0.30)
+				copy.metallic = 0.55
+				copy.roughness = 0.30
+				# a little gold flake so Ugandan sunlight reads on the panels
+				copy.emission_enabled = true
+				copy.emission = tint * 0.05
+				mesh_inst.set_surface_override_material(i, copy)
+				seen[std] = true
+			else:
+				# crisp low-poly look: no texture filtering mush
+				std.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+				std.metallic = maxf(std.metallic, 0.12)
+				std.roughness = clampf(std.roughness, 0.25, 0.85)
+
+
+func _hide_baked_shadow(model: Node3D) -> void:
+	for n in model.find_children("*Sombra*", "MeshInstance3D", true, false):
+		if n is MeshInstance3D:
+			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			(n as MeshInstance3D).transparency = 1.0
+			(n as MeshInstance3D).visible = false
+
+
+func _wheel_map(model: Node3D) -> Dictionary:
+	var out := {}
+	for node_name: String in WHEEL_NODES:
+		var n := model.get_node_or_null(node_name)
+		if n is Node3D:
+			out[WHEEL_NODES[node_name]] = n
+	return out
+
+
+func _wheel_radius(model: Node3D) -> float:
+	var any: Variant = null
+	for node_name: String in WHEEL_NODES:
+		var n := model.get_node_or_null(node_name)
+		if n is Node3D:
+			any = n
+			break
+	if any == null:
+		return 0.32
+	var aabb: AABB = (any as Node3D).get_aabb() if (any as Node3D).has_method("get_aabb") else AABB()
+	# fall back to a sensible radius; the fleet wheels are ~0.28-0.33 m
+	return 0.32
+
+
+func _add_flames(root: Node3D) -> void:
+	var flame_mat := StandardMaterial3D.new()
+	flame_mat.albedo_color = Color(0.45, 0.85, 1.0)
+	flame_mat.emission_enabled = true
+	flame_mat.emission = Color(0.35, 0.75, 1.0)
+	flame_mat.emission_energy_multiplier = 3.2
+	flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	for sx: float in [-0.42, 0.42]:
+		var fl := MeshInstance3D.new()
+		var fm := CylinderMesh.new()
+		fm.top_radius = 0.09
+		fm.bottom_radius = 0.2
+		fm.height = 1.1
+		fm.material = flame_mat
+		fl.mesh = fm
+		fl.rotation_degrees.x = 90.0
+		fl.position = Vector3(sx, 0.42, -2.35)
+		fl.visible = false
+		fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(fl)
+		root.set_meta("flame_l" if sx < 0.0 else "flame_r", fl)
+
+
+## Spin + steer the GLB wheels. Called from update_visuals.
+func animate_wheels(car_node: Node3D, speed: float, steer: float, delta: float) -> void:
+	if car_node == null or not is_instance_valid(car_node):
+		return
+	var wheels: Variant = car_node.get_meta("wheels", {})
+	if typeof(wheels) != TYPE_DICTIONARY:
+		return
+	var w: Dictionary = wheels
+	var radius: float = float(car_node.get_meta("wheel_radius", 0.32))
+	for key: String in w:
+		var node: Variant = w[key]
+		if not (node is Node3D) or not is_instance_valid(node):
+			continue
+		var n3 := node as Node3D
+		n3.rotate_x(speed * delta / maxf(0.12, radius))
+		if key == "fl" or key == "fr":
+			n3.rotation.z = -steer * 0.42
+# ============================================================
+#  NITRO RUSH: KAMPALA - story and career data (part p16)
+#  Every chapter, rivalry, district and line of dialogue lives here so the
+#  narrative and the racing are driven by the same table.
+# ============================================================
+
+const STORY := {
+	"title": "NITRO RUSH: KAMPALA",
+	"tagline": "The fastest way out of Katwe is sideways.",
+	"chapters": [
+		{
+			"id": "ch1", "district": "katwe",
+			"title": "KATWE DAWN",
+			"subtitle": "Rent is due. Bravo's car is still here.",
+			"rival": "NABBIE ATIM",
+			"rival_car": 1,
+			"objective": "Win the backstreet race behind the welding sheds",
+			"intro": [
+				["SSALONGO", "Mose. Mose, wake up. The landlord has taken the welder."],
+				["MOSE", "He has taken what?"],
+				["SSALONGO", "The welder. And on Saturday he says he takes the ramp too."],
+				["MOSE", "Then we pay him. We find the money and we pay him."],
+				["SSALONGO", "With what? Three cars in this yard and none of them ours."],
+				["MOSE", "There is Bravo's hatchback."],
+				["SSALONGO", "No. Not that one. Your brother went out on that engine and he did not come back on it."],
+				["MOSE", "He also used to say the fastest way out of Katwe was sideways."],
+				["SSALONGO", "...He did say that. Every single day he said that."],
+				["MOSE", "There is a race tonight behind the sheds. Twelve thousand to the winner."],
+			],
+			"outro": [
+				["NABBIE", "Not bad for a dead man's car."],
+				["MOSE", "Say that again and I will not be polite about it."],
+				["NABBIE", "Relax. I meant the engine. Bravo built that engine for me once."],
+				["MOSE", "You knew my brother."],
+				["NABBIE", "Everybody knew Bravo. That was the whole problem. Come to Owino tomorrow, carry something for me, bring money for fuel."],
+			],
+		},
+		{
+			"id": "ch2", "district": "owino",
+			"title": "OWINO RUSH",
+			"subtitle": "Six thousand stalls and no straight line.",
+			"rival": "NABBIE ATIM",
+			"rival_car": 2,
+			"objective": "Deliver the rolex through Owino before it goes cold",
+			"intro": [
+				["NABBIE", "You are late."],
+				["MOSE", "I am exactly on time."],
+				["NABBIE", "On time in Owino is late everywhere else. Aa, here. Two rolex and one fridge."],
+				["MOSE", "A fridge."],
+				["NABBIE", "Do not ask questions you cannot lift. Get through the market before the chapatis go cold."],
+			],
+			"outro": [
+				["NABBIE", "The rolex is still warm. You are hired."],
+				["MOSE", "I did not want to be hired. I wanted a name."],
+				["NABBIE", "In this city a name is just who can vouch for you. Now two people can. Me, and the man in the black Vogue who watched you take that corner."],
+				["MOSE", "Ekibina."],
+				["NABBIE", "Ekibina. Whatever they offer you, do not sign anything."],
+			],
+		},
+		{
+			"id": "ch3", "district": "expressway",
+			"title": "EXPRESSWAY NIGHTS",
+			"subtitle": "Four lanes, one lake, zero forgiveness.",
+			"rival": "TOM SSEKANDI",
+			"rival_car": 3,
+			"objective": "Overtake Tom on the Entebbe toll road",
+			"intro": [
+				["TOM", "So you are Bravo's kid brother. You drive like him. Same greed on the inside line."],
+				["MOSE", "You drove with him."],
+				["TOM", "Seventeen years I drove this road. Tonight I drive it slower, because I have been meaning to tell you something for two years."],
+				["MOSE", "Then pass me and tell me."],
+			],
+			"outro": [
+				["TOM", "He was not racing. He was running. Two cars came up behind him at the Nkumba bend and one was a purple coupe."],
+				["MOSE", "Ekibina."],
+				["TOM", "Ekibina. And the man who drives that coupe has been telling Kampala it was an accident ever since."],
+				["MOSE", "Then I will go and ask him in person."],
+				["TOM", "You will not get near him. Not unless you win at Namboole and he invites you to the table."],
+			],
+		},
+		{
+			"id": "ch4", "district": "namboole",
+			"title": "NAMBOOLE",
+			"subtitle": "The stadium district decides who is worth watching.",
+			"rival": "GREY SSALI",
+			"rival_car": 8,
+			"objective": "Beat Grey Ssali in the Ekibina initiation",
+			"intro": [
+				["GREY", "Ekibina does not race boys from Katwe. But the Chairman asked to see you, so here we are."],
+				["MOSE", "Where is he?"],
+				["GREY", "Watching. He watches everything. Beat me and you become furniture he owns."],
+			],
+			"outro": [
+				["CHAIRMAN", "Moses Kigozi. Bravo's little brother. I wondered how long the family would take to come and see me."],
+				["MOSE", "You know why I am here."],
+				["CHAIRMAN", "I know why you think you are here. Two years ago your brother took something of mine. A small box with a compound in it worth more than this whole district."],
+				["MOSE", "Bravo was not a thief."],
+				["CHAIRMAN", "Bravo was the fastest driver I ever employed. Fast men are always tempted to become merchants. A woman in Jinja closes doors. Go and see her."],
+			],
+		},
+		{
+			"id": "ch5", "district": "jinja",
+			"title": "SOURCE OF THE NILE",
+			"subtitle": "The river runs downhill fast. So do you.",
+			"rival": "AISHA NABATANZI",
+			"rival_car": 7,
+			"objective": "Beat Aisha across the Nile bridge",
+			"intro": [
+				["AISHA", "Bravo's brother. You have his hands but not yet his patience."],
+				["MOSE", "You have something of his."],
+				["AISHA", "I have a toolbox with a lid I have not opened in two years. Race me for it. Down the bridge, two crossings."],
+			],
+			"outro": [
+				["AISHA", "A logbook page and a photograph. That is a purple coupe beside his car, and that is a face you know."],
+				["MOSE", "Grey."],
+				["AISHA", "Grey drove the second car. He did not hit your brother. He was there to make sure he did not get away. The compound? Bravo hid it where nobody looks. A road that climbs."],
+				["MOSE", "Elgon."],
+			],
+		},
+		{
+			"id": "ch6", "district": "sipi",
+			"title": "SIPI HIGHLANDS",
+			"subtitle": "Altitude, gravel, and a long way down.",
+			"rival": "WAFULA WANYAMA",
+			"rival_car": 9,
+			"objective": "Survive Wafula's downhill and take the evidence",
+			"intro": [
+				["WAFULA", "Down there. Under the third terrace. Your brother paid me to keep a crate and never came back for it."],
+				["MOSE", "You knew he was dead and you kept it anyway."],
+				["WAFULA", "A dead man may still have a brother who is not. But I do not hand crates to strangers. Downhill, first to the falls."],
+			],
+			"outro": [
+				["WAFULA", "The compound, a receipt in the Chairman's hand, and a list of every race he fixed. That is not a crate. That is a court case."],
+				["MOSE", "Then I will deliver it the way Bravo would have. At full throttle, in front of everybody."],
+				["WAFULA", "Nakawa then. Take the crests slowly. The dead do not need a second passenger."],
+			],
+		},
+		{
+			"id": "ch7", "district": "nakawa",
+			"title": "CHAIRMAN'S ENDGAME",
+			"subtitle": "One race, one night, one road out of Nakawa.",
+			"rival": "ARTHUR MUKASA",
+			"rival_car": 9,
+			"objective": "Beat the Chairman on his own circuit",
+			"intro": [
+				["CHAIRMAN", "You brought it to the circuit. You could have taken it to a newspaper."],
+				["MOSE", "A newspaper would have printed it and you would have bought the newspaper."],
+				["CHAIRMAN", "Then let us settle it the way this city understands. Three laps. My circuit. My table."],
+			],
+			"outro": [
+				["MOSE", "I did not come to beat you. I came so that everyone in this city hears me say my brother's name in the same breath as yours."],
+				["CHAIRMAN", "And now?"],
+				["MOSE", "Now the police outside can decide who leaves. I am going home to Katwe. Uncle Ssalongo is cooking."],
+				["CHAIRMAN", "...He always did make enough for two."],
+				["MOSE", "Yes. He does."],
+			],
+		},
+	],
+}
+
+# Each district reshapes the same track generator: width, elevation, sky, road.
+const DISTRICTS := {
+	"katwe": {
+		"name": "KATWE", "region": "KAMPALA CENTRAL",
+		"sky": Color(0.42, 0.30, 0.36), "horizon": Color(1.0, 0.62, 0.36),
+		"ambient": Color(0.50, 0.42, 0.46), "sun": Color(1.0, 0.78, 0.55), "sun_energy": 1.5,
+		"road": Color(0.20, 0.18, 0.17), "line_a": Color(0.10, 0.95, 0.88), "line_b": Color(1.0, 0.30, 0.72),
+		"width": 0.86, "elevation": 0.0, "blurb": "Ironworking quarter. Sparks, fumes, hot metal at six in the morning.",
+	},
+	"owino": {
+		"name": "OWINO", "region": "ST. BALIKUDDEMBE",
+		"sky": Color(0.36, 0.40, 0.52), "horizon": Color(0.86, 0.84, 0.80),
+		"ambient": Color(0.55, 0.54, 0.55), "sun": Color(1.0, 0.97, 0.90), "sun_energy": 1.9,
+		"road": Color(0.24, 0.22, 0.21), "line_a": Color(1.0, 0.78, 0.15), "line_b": Color(0.95, 0.25, 0.20),
+		"width": 0.74, "elevation": 0.0, "blurb": "Six thousand stalls. The tightest street circuit in the city.",
+	},
+	"expressway": {
+		"name": "ENTEBBE EXPRESSWAY", "region": "KAMPALA - ENTEBBE",
+		"sky": Color(0.03, 0.05, 0.14), "horizon": Color(0.12, 0.16, 0.30),
+		"ambient": Color(0.20, 0.24, 0.42), "sun": Color(0.62, 0.72, 1.0), "sun_energy": 0.55,
+		"road": Color(0.09, 0.10, 0.13), "line_a": Color(0.20, 0.55, 1.0), "line_b": Color(1.0, 0.20, 0.55),
+		"width": 1.15, "elevation": 0.0, "blurb": "The toll road to the airport. The lake is a rumour on your right.",
+	},
+	"namboole": {
+		"name": "NAMBOOLE", "region": "KIRA - NAMBOOLE",
+		"sky": Color(0.24, 0.12, 0.34), "horizon": Color(0.86, 0.34, 0.44),
+		"ambient": Color(0.44, 0.30, 0.46), "sun": Color(1.0, 0.62, 0.62), "sun_energy": 1.0,
+		"road": Color(0.16, 0.14, 0.17), "line_a": Color(0.55, 0.25, 0.95), "line_b": Color(1.0, 0.18, 0.55),
+		"width": 1.0, "elevation": 0.0, "blurb": "Mandela National Stadium's outer ring. Ekibina decides who is worth watching.",
+	},
+	"jinja": {
+		"name": "JINJA", "region": "EASTERN UGANDA",
+		"sky": Color(0.28, 0.18, 0.34), "horizon": Color(1.0, 0.52, 0.22),
+		"ambient": Color(0.46, 0.34, 0.40), "sun": Color(1.0, 0.66, 0.32), "sun_energy": 1.15,
+		"road": Color(0.18, 0.16, 0.16), "line_a": Color(0.10, 0.85, 0.62), "line_b": Color(1.0, 0.48, 0.10),
+		"width": 0.92, "elevation": 3.0, "blurb": "The source of the Nile runs downhill fast. Sugar cane trucks own the daylight.",
+	},
+	"sipi": {
+		"name": "SIPI FALLS", "region": "MT. ELGON, MBALE",
+		"sky": Color(0.22, 0.30, 0.28), "horizon": Color(0.72, 0.82, 0.76),
+		"ambient": Color(0.42, 0.50, 0.46), "sun": Color(0.92, 0.96, 0.86), "sun_energy": 1.3,
+		"road": Color(0.16, 0.17, 0.15), "line_a": Color(0.20, 0.80, 0.45), "line_b": Color(0.85, 0.95, 0.55),
+		"width": 0.84, "elevation": 26.0, "blurb": "Coffee terraces and cliff roads. Grip is a negotiation, not a guarantee.",
+	},
+	"nakawa": {
+		"name": "NAKAWA CIRCUIT", "region": "NAKAWA, KAMPALA",
+		"sky": Color(0.02, 0.02, 0.06), "horizon": Color(0.10, 0.10, 0.18),
+		"ambient": Color(0.18, 0.20, 0.32), "sun": Color(0.60, 0.66, 1.0), "sun_energy": 0.5,
+		"road": Color(0.08, 0.08, 0.10), "line_a": Color(1.0, 0.82, 0.10), "line_b": Color(0.90, 0.10, 0.15),
+		"width": 1.05, "elevation": 0.0, "blurb": "A private circuit behind the industrial area. No marshals. No ambulance. No excuses.",
+	},
+}
+
+# A Ugandan voice cast for the rival name plates.
+const RIVAL_NAMES := [
+	"NABBIE ATIM", "TOM SSEKANDI", "GREY SSALI", "AISHA NABATANZI",
+	"WAFULA WANYAMA", "ARTHUR MUKASA", "BRAVO'S GHOST", "KATWE STREET KID",
+]
+
+var story_mode := true
+var chapter_index := 0
+var dialogue_active := false
+var dialogue_lines: Array = []
+var dialogue_at := 0
+var dialogue_speaker := ""
+var dialogue_text := ""
+var dialogue_chars := 0.0
+var dialogue_on_done := Callable()
+var story_banner_t := 0.0
+var story_banner_title := ""
+var story_banner_sub := ""
+# ============================================================
+#  NITRO RUSH: KAMPALA - story engine and district hooks (part p17)
+#  Wires the Uganda content into the existing race loop:
+#   - restyles the world (sky, road, kerbs) per district
+#   - plays the chapter dialogue before and after each race
+#   - advances the career and names the rivals
+# ============================================================
+
+# ---------------------------------------------------------------- career
+func current_chapter() -> Dictionary:
+	var chapters: Array = STORY["chapters"]
+	return chapters[clampi(chapter_index, 0, chapters.size() - 1)]
+
+
+func current_district() -> Dictionary:
+	var ch := current_chapter()
+	return DISTRICTS.get(str(ch["district"]), DISTRICTS["katwe"])
+
+
+## Applies a district's look to the world the base game already built.
+func apply_district() -> void:
+	var d := current_district()
+
+	# --- sky, fog and light
+	for child in get_children():
+		if child is WorldEnvironment:
+			var we := child as WorldEnvironment
+			if we.environment != null:
+				var env := we.environment
+				env.background_mode = Environment.BG_COLOR
+				env.background_color = d["sky"]
+				env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+				env.ambient_light_color = d["ambient"]
+				env.ambient_light_energy = 1.05
+				env.glow_enabled = true
+				env.glow_strength = 1.0
+				env.glow_bloom = 0.08
+				env.fog_enabled = true
+				env.fog_light_color = d["horizon"]
+				env.fog_density = 0.0011
+		elif child is DirectionalLight3D:
+			var sun := child as DirectionalLight3D
+			sun.light_color = d["sun"]
+			sun.light_energy = float(d["sun_energy"])
+			sun.rotation_degrees = Vector3(-42.0, 34.0, 0.0)
+			sun.shadow_enabled = true
+
+	# --- road surface colour (the neon strips stay; they read as Ugandan
+	#     market lanterns at night and as painted kerbs by day)
+	_restyle_road(d)
+
+	# --- world dressing: real Ugandan street clutter
+	upgrade_sky()
+	repaint_ground()
+	if track_pts.size() > 10:
+		dress_city()
+
+	# --- banner
+	story_banner_title = str(current_chapter()["title"])
+	story_banner_sub = str(d["name"]) + "  -  " + str(d["region"])
+	story_banner_t = 5.5
+
+
+func _restyle_road(d: Dictionary) -> void:
+	for mi in find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null or not (m.mesh is ArrayMesh):
+			continue
+		var mat := m.get_active_material(0)
+		if not (mat is StandardMaterial3D):
+			continue
+		var std := mat as StandardMaterial3D
+		# the wide flat dark surface under the neon strips is the road itself
+		if m.mesh.get_surface_count() > 0 and std.emission_enabled == false \
+				and std.albedo_color.v < 0.35 and std.albedo_color.s < 0.4:
+			std.albedo_color = d["road"]
+			std.roughness = 0.92
+			std.metallic = 0.02
+
+
+# ---------------------------------------------------------------- rivals
+func name_the_rivals() -> void:
+	var used := {}
+	for c in cars:
+		if c.is_player:
+			c.cname = "MOSE"
+		elif c.rival_name == "":
+			# the chapter rival takes the lead car, the rest get street names
+			var pick := ""
+			for n: String in RIVAL_NAMES:
+				if not used.has(n) and (pick == "" or n == str(current_chapter()["rival"])):
+					pick = n
+			if pick == "":
+				pick = "RIVAL"
+			used[pick] = true
+			c.rival_name = pick
+			c.cname = pick
+
+
+# ---------------------------------------------------------------- dialogue
+func begin_dialogue(lines: Array, on_done: Callable = Callable()) -> void:
+	dialogue_lines = lines.duplicate()
+	dialogue_at = 0
+	dialogue_active = true
+	dialogue_on_done = on_done
+	_show_line(0)
+	player_frozen_for_dialogue(true)
+	# the menu furniture must not sit under the dialogue box
+	if title_lbl != null: title_lbl.visible = false
+	if sub_lbl != null: sub_lbl.visible = false
+	if hint_lbl != null: hint_lbl.visible = false
+	if speed_lbl != null: speed_lbl.visible = false
+
+
+func player_frozen_for_dialogue(frozen: bool) -> void:
+	if frozen:
+		for c in cars:
+			c.speed = 0.0
+
+
+func _show_line(i: int) -> void:
+	if i >= dialogue_lines.size():
+		_end_dialogue()
+		return
+	var line: Array = dialogue_lines[i]
+	dialogue_speaker = str(line[0])
+	dialogue_text = str(line[1])
+	dialogue_chars = 0.0
+
+
+func advance_dialogue() -> void:
+	if not dialogue_active:
+		return
+	# first press completes the typewriter, second moves on
+	var shown := int(dialogue_chars)
+	if shown < dialogue_text.length():
+		dialogue_chars = float(dialogue_text.length())
+		return
+	dialogue_at += 1
+	if speed_lbl != null: speed_lbl.visible = true
+	if dialogue_at >= dialogue_lines.size():
+		_end_dialogue()
+	else:
+		_show_line(dialogue_at)
+
+
+func _end_dialogue() -> void:
+	dialogue_active = false
+	dialogue_lines = []
+	var cb := dialogue_on_done
+	dialogue_on_done = Callable()
+	if cb.is_valid():
+		cb.call()
+
+
+func tick_dialogue(delta: float) -> void:
+	if not dialogue_active:
+		return
+	dialogue_chars += delta * 46.0
+
+
+func visible_dialogue() -> String:
+	return dialogue_text.substr(0, clampi(int(dialogue_chars), 0, dialogue_text.length()))
+
+
+# ---------------------------------------------------------------- drawing
+func draw_dialogue(c: Control) -> void:
+	if not dialogue_active:
+		return
+	var vp := c.get_viewport_rect().size
+	var box_h := 132.0
+	var box := Rect2(Vector2(28.0, vp.y - box_h - 26.0), Vector2(vp.x - 56.0, box_h))
+	c.draw_rect(box, Color(0.02, 0.03, 0.06, 0.90))
+	c.draw_rect(box, Color(0.95, 0.77, 0.26, 0.75), false, 2.0)
+	var font := ThemeDB.fallback_font
+	# speaker plate
+	var plate := Rect2(box.position + Vector2(16.0, -17.0), Vector2(200.0, 34.0))
+	c.draw_rect(plate, Color(0.95, 0.77, 0.26))
+	c.draw_string(font, plate.position + Vector2(12.0, 23.0), dialogue_speaker,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.05, 0.05, 0.08))
+	# body text, wrapped by hand so it works on any resolution
+	var text := visible_dialogue()
+	var max_w := box.size.x - 44.0
+	var words := text.split(" ")
+	var line := ""
+	var y := box.position.y + 44.0
+	for w in words:
+		var probe := (line + " " + w) if line != "" else str(w)
+		if font.get_string_size(probe, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x > max_w:
+			c.draw_string(font, Vector2(box.position.x + 22.0, y), line,
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.94, 0.96, 1.0))
+			line = str(w)
+			y += 25.0
+		else:
+			line = probe
+	if line != "":
+		c.draw_string(font, Vector2(box.position.x + 22.0, y), line,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.94, 0.96, 1.0))
+	# continue hint
+	c.draw_string(font, Vector2(box.position.x + box.size.x - 168.0, box.position.y + 26.0),
+		"> TAP / SPACE", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.95, 0.77, 0.26, 0.9))
+
+
+func draw_story_banner(c: Control, delta: float) -> void:
+	if story_banner_t <= 0.0:
+		return
+	story_banner_t -= delta
+	var alpha := clampf(story_banner_t / 1.2, 0.0, 1.0)
+	var vp := c.get_viewport_rect().size
+	var font := ThemeDB.fallback_font
+	var title_size := 42
+	var tw := font.get_string_size(story_banner_title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
+	c.draw_string(font, Vector2(vp.x * 0.5 - tw * 0.5, 122.0), story_banner_title,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, title_size, Color(0.95, 0.77, 0.26, alpha))
+	var sub_size := 17
+	var sw := font.get_string_size(story_banner_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_size).x
+	c.draw_string(font, Vector2(vp.x * 0.5 - sw * 0.5, 150.0), story_banner_sub,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, sub_size, Color(0.92, 0.94, 1.0, alpha * 0.9))
+
+
+## Shown on the results screen after each chapter.
+func draw_chapter_result(c: Control, won: bool) -> void:
+	var vp := c.get_viewport_rect().size
+	var font := ThemeDB.fallback_font
+	var ch := current_chapter()
+	var title := "CHAPTER CLEARED" if won else "TRY AGAIN"
+	var col := Color(0.10, 0.85, 0.60) if won else Color(0.95, 0.35, 0.20)
+	var t := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 52).x
+	c.draw_string(font, Vector2(vp.x * 0.5 - t * 0.5, vp.y * 0.40), title,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 52, col)
+	var sub := str(ch["title"]) + "  -  " + str(ch["subtitle"])
+	var sw := font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+	c.draw_string(font, Vector2(vp.x * 0.5 - sw * 0.5, vp.y * 0.40 + 34.0), sub,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.92, 0.94, 1.0))
+	# chapter progress
+	var total: int = (STORY["chapters"] as Array).size()
+	var prog := "CHAPTER %d OF %d" % [chapter_index + 1, total]
+	var pw := font.get_string_size(prog, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	c.draw_string(font, Vector2(vp.x * 0.5 - pw * 0.5, vp.y * 0.40 + 64.0), prog,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.95, 0.77, 0.26))
+
+
+# ---------------------------------------------------------------- flow
+func on_race_start() -> void:
+	apply_district()
+	name_the_rivals()
+	var ch := current_chapter()
+	begin_dialogue(ch["intro"], func() -> void:
+		start_race()
+		story_banner_t = 4.0
+	)
+
+
+func after_finish(won: bool) -> void:
+	var ch := current_chapter()
+	begin_dialogue(ch["outro"], func() -> void:
+		if won:
+			var chapters: Array = STORY["chapters"]
+			chapter_index = mini(chapter_index + 1, chapters.size() - 1)
+			restart()
+		else:
+			restart()
+	)
+var cam_override := false
+
+# ---------------------------------------------------------------- audio
+## Replaces the base game's oscillator with the generated engine, skid and
+## music loops. Everything is played from res://assets so it ships in the APK.
+
+const MUSIC_TRACK := "res://assets/music/race_kampala.wav"
+
+var music_player: AudioStreamPlayer = null
+var action_player: AudioStreamPlayer = null
+var _music_started := false
+
+
+func build_story_audio() -> void:
+	music_player = AudioStreamPlayer.new()
+	music_player.name = "MusicEngine"
+	music_player.bus = "Master"
+	music_player.volume_db = -13.0
+	add_child(music_player)
+	var track := _load_loop(MUSIC_TRACK)
+	if track != null:
+		music_player.stream = track
+		music_player.play()
+
+	action_player = AudioStreamPlayer.new()
+	action_player.name = "Action"
+	action_player.volume_db = -6.0
+	add_child(action_player)
+
+
+func _load_loop(path: String) -> AudioStream:
+	if not ResourceLoader.exists(path):
+		return null
+	var s: AudioStream = load(path)
+	if s is AudioStreamWAV:
+		var w := s as AudioStreamWAV
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		w.loop_begin = 0
+		w.loop_end = int(w.get_length() * w.mix_rate)
+	return s
+
+
+func play_action(sfx_path: String, vol: float = -6.0, pitch: float = 1.0) -> void:
+	if action_player == null:
+		return
+	if not ResourceLoader.exists(sfx_path):
+		return
+	action_player.stream = load(sfx_path)
+	action_player.volume_db = vol
+	action_player.pitch_scale = pitch
+	action_player.play()
+
+
+## Duck the music while the lads are talking.
+func tick_story_audio(delta: float) -> void:
+	if music_player == null:
+		return
+	var want := -20.0 if dialogue_active else -13.0
+	music_player.volume_db = lerpf(music_player.volume_db, want, clampf(delta * 3.0, 0.0, 1.0))
+# ============================================================
+#  NITRO RUSH: KAMPALA - world dressing (part p18)
+#  Uses the CC0 low-poly city kit to turn the bare ground into a Ugandan
+#  street: homes, shops, trees, street lamps, power poles and market clutter
+#  scattered along both sides of the circuit.
+#
+#  Source: kayquer/kit-cidade-lowpoly (CC0 1.0), 129 GLB models.
+# ============================================================
+
+const CITY_KIT := "res://assets/models/city/"
+const DRESS_BUDGET := 150
+
+# how many of each category, and how far back from the road they sit
+const DRESS_PLAN := [
+	{"dir": "residencial", "count": 40, "near": 12.5, "far": 26.0},
+	{"dir": "comercial",   "count": 28, "near": 12.0, "far": 24.0},
+	{"dir": "vegetacao",   "count": 46, "near": 10.5, "far": 26.0},
+	{"dir": "mobiliario",  "count": 26, "near": 10.0, "far": 16.0},
+	{"dir": "publicos",    "count": 12, "near": 14.0, "far": 28.0},
+	{"dir": "energia",     "count": 12, "near": 13.0, "far": 24.0},
+	{"dir": "industrial",  "count": 10, "near": 16.0, "far": 32.0},
+]
+
+var world_dressing: Node3D = null
+var _kit_cache := {}
+
+
+func _kit_models(dir_name: String) -> Array:
+	if _kit_cache.has(dir_name):
+		return _kit_cache[dir_name]
+	var out: Array = []
+	var path := CITY_KIT + dir_name
+	var da := DirAccess.open(path)
+	if da != null:
+		for f in da.get_files():
+			if f.ends_with(".glb"):
+				var full := path + "/" + f
+				if ResourceLoader.exists(full):
+					out.append(full)
+	_kit_cache[dir_name] = out
+	return out
+
+
+## Scatters the city kit along the racing line. Safe to call more than once.
+func dress_city() -> void:
+	if world_dressing != null and is_instance_valid(world_dressing):
+		world_dressing.queue_free()
+	world_dressing = Node3D.new()
+	world_dressing.name = "KampalaCity"
+	add_child(world_dressing)
+
+	var placed := 0
+	for plan: Dictionary in DRESS_PLAN:
+		var models := _kit_models(str(plan["dir"]))
+		if models.is_empty():
+			continue
+		var budget := int(plan["count"])
+		for i in budget:
+			# random position along the whole lap
+			var d := randf() * track_len
+			var idx := index_at_distance(d)
+			var base: Vector3 = track_pts[idx]
+			var tangent: Vector3 = track_tan[idx]
+			var side := 1.0 if randf() < 0.5 else -1.0
+			var right := Vector3(-tangent.z, 0.0, tangent.x)
+			var near: float = maxf(float(plan["near"]), ROAD_HALF + 3.0)
+			var offset := randf_range(near, maxf(near + 1.0, float(plan["far"])))
+			var pos := base + right * offset * side
+
+			var packed: PackedScene = load(models[randi() % models.size()])
+			if packed == null:
+				continue
+			var inst: Node3D = packed.instantiate()
+			# face the road, with a little natural misalignment
+			var yaw := atan2(tangent.x, tangent.z)
+			inst.rotation.y = yaw + (PI if side > 0.0 else 0.0) + randf_range(-0.3, 0.3)
+			# the kit is authored on a ~2 m module grid, so scale it up to
+			# real-world size (a house should read as ~8 m wide)
+			var s := randf_range(3.8, 5.4)
+			inst.scale = Vector3(s, s, s)
+			inst.position = pos
+			# keep buildings out of the racing surface
+			world_dressing.add_child(inst)
+			placed += 1
+	print("[Kampala] dressed the district with %d city pieces" % placed)
+
+
+## A gradient sky instead of the flat background colour.
+func upgrade_sky() -> void:
+	var d := current_district()
+	for child in get_children():
+		if child is WorldEnvironment:
+			var we := child as WorldEnvironment
+			if we.environment == null:
+				continue
+			var env := we.environment
+			env.background_mode = Environment.BG_SKY
+			var sky := Sky.new()
+			var mat := ProceduralSkyMaterial.new()
+			mat.sky_top_color = d["sky"]
+			mat.sky_horizon_color = d["horizon"]
+			mat.ground_bottom_color = d["road"]
+			mat.ground_horizon_color = d["horizon"]
+			mat.sky_energy_multiplier = 1.0
+			mat.sun_angle_max = 24.0
+			mat.sun_curve = 0.12
+			sky.sky_material = mat
+			env.sky = sky
+			env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+			env.ambient_light_sky_contribution = 0.55
+			env.ambient_light_color = d["ambient"]
+			env.ambient_light_energy = 1.0
+			env.fog_enabled = true
+			env.fog_light_color = d["horizon"]
+			env.fog_density = 0.0009
+			env.fog_sky_affect = 0.25
+
+
+## Ground colour per district so the world under the road is not generic brown.
+func repaint_ground() -> void:
+	var d := current_district()
+	var ground_col: Color = d["road"] * 1.35
+	ground_col.a = 1.0
+	for child in get_children():
+		if child is MeshInstance3D and child.name == "":
+			var mi := child as MeshInstance3D
+			if mi.mesh is PlaneMesh and (mi.mesh as PlaneMesh).size.x >= 1000.0:
+				var mat := StandardMaterial3D.new()
+				mat.albedo_color = ground_col.darkened(0.35)
+				mat.roughness = 1.0
+				mi.material_override = mat

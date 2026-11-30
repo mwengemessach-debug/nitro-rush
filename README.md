@@ -1,33 +1,114 @@
-# 🏁 NITRO RUSH
+# 🏁 NITRO RUSH: KAMPALA
 
-An **Asphalt Nitro–inspired** arcade racer built with Godot 4. 100% procedural — track, cars, neon city, HUD, engine audio are all generated in code. No copyrighted assets.
+An **Asphalt Nitro–inspired** arcade street racer set in **Uganda**, built with Godot 4.
+Drift through Katwe at dawn, run the rolex through Owino market, blast the Entebbe
+expressway at night, take the Nile bridge at Jinja, and climb Sipi on Elgon — then
+settle a two-year-old score on the Chairman's own circuit at Nakawa.
+
+Real 3D cars, a 7-chapter story, 8 Ugandan districts, arcade drift + nitro handling.
 
 ## 📥 Get the APK on your phone
 
 1. Open this repo on your phone
-2. Tap **Releases** (in the menu) 
+2. Tap **Releases**
 3. Download **NitroRush.apk**
 4. Install it — allow "install unknown apps" when Android asks
 
-The APK is built automatically by GitHub Actions on every push. Build progress is in the **Actions** tab.
+The APK is built automatically by GitHub Actions on every push to `main`.
 
-## 🎮 How to play (touch)
+## 🎮 How to play
 
-- Steer with the **<** **>** buttons
-- Hold **DRIFT** through corners to charge the NITRO meter
-- Tap **NITRO** to boost — 187 → 280 km/h
-- Hold a drift ~1 second, release for a **drift mini-boost**
+**Touch (phone)**
+- **<** / **>** — steer
+- Hold **DRIFT** through corners to charge NITRO
+- Tap **NITRO** to boost
+- Long drifts in release award a mini-boost
 - 3 laps, beat the 4 rivals
 
-Desktop: A/D or arrows steer, SHIFT drift, SPACE nitro, S brake, ESC pause.
+**Desktop**
+- **A/D** or **←/→** steer · **↑** throttle · **↓** brake
+- **SHIFT** drift · **SPACE** nitro · **ESC** pause
+- **SPACE / click** to advance dialogue and start the story
+
+## 📖 The story
+
+> *"The fastest way out of Katwe is sideways."*
+
+Mose Kigozi fixes cars in his uncle's yard in Katwe. Two years ago his brother
+Bravo left for a night race on the Entebbe expressway and never came back — his
+car was found with the brake lines cut clean. When the landlord comes for the
+welder, Mose takes Bravo's hatchback into the backstreet scene to save the garage.
+
+What starts as rent money becomes a hunt: a missing box of compound, a purple
+coupe, a fixed race list in the Chairman's handwriting, and a city where a name is
+only worth who can vouch for it.
+
+**Chapters**
+
+| # | Chapter | District | Rival |
+| --- | --- | --- | --- |
+| 1 | Katwe Dawn | Katwe, Kampala Central | Nabbie Atim |
+| 2 | Owino Rush | St. Balikuddembe market | Nabbie Atim |
+| 3 | Expressway Nights | Entebbe toll road | Tom Ssekandi |
+| 4 | Namboole | Mandela National Stadium | Grey Ssali |
+| 5 | Source of the Nile | Jinja | Aisha Nabatanzi |
+| 6 | Sipi Highlands | Mt. Elgon, Mbale | Wafula Wanyama |
+| 7 | Chairman's Endgame | Nakawa circuit | Arthur Mukasa |
+
+**Cast:** Mose Kigozi (you) · Ssalongo Kyeyune (uncle, garage) · Bravo Kigozi
+(your brother, in memory) · Nabbie Atim · Tom Ssekandi · Grey Ssali ·
+Aisha Nabatanzi · Wafula Wanyama · Arthur Mukasa (the Chairman)
+
+## 🚗 The cars
+
+Every car is a real 3D model from a CC0 low-poly rally pack (89 cars available).
+The starting grid runs from a battered 1.0 hatchback to the Chairman's own coupe:
+
+`Kabalagala 1.0 → Kalerwe 1.3 → Owino 1.6 → Mutatu Runner → Ssese 200 →
+Kireka Turbo → Ntinda GT → Munyonyo RS → Namboole R → Ekibina Type-X`
+
+Each model is loaded, re-liveried and its `Roda_*` wheel nodes are driven and
+steered live, so wheels spin and turn with the physics.
 
 ## 🛠️ Project structure
 
-- `scripts/parts/p01–p14.txt` — the game source, in 14 parts
-- `.github/workflows/build-android.yml` — CI: concatenates the parts into `scripts/main.gd`, then headless-exports a signed APK with Godot 4.3
+```
+scripts/parts/p01–p18.txt   the game source, in 18 parts (concatenated by CI)
+scripts/main.gd              generated - do not edit by hand
+assets/models/cars/          89 CC0 low-poly cars (.glb)
+assets/models/city/          129 CC0 low-poly city pieces (.glb)
+assets/data/cars_meta.json   dimensions + wheel positions per car
+assets/sfx/, assets/music/   procedurally generated audio
+content/, tools/             content tables and generator scripts
+ATTRIBUTIONS.md              full licence breakdown
+```
 
-If you edit the game, edit the part files **in order** — CI rebuilds `main.gd` automatically.
+**If you edit the game, edit the part files in order** — CI rebuilds `main.gd`.
+
+| Part | Responsibility |
+| --- | --- |
+| p01–p02 | state, world, circuit generation |
+| p03–p04 | city blocks, start line |
+| p05–p06 | cars, grid, timing |
+| p07–p10 | audio, HUD, touch controls |
+| p11–p14 | input, race loop, lap logic, camera |
+| **p15** | real 3D car fleet loader + physics-visual wheel animation |
+| **p16** | the Ugandan story, chapters, districts, cast |
+| **p17** | dialogue engine, district restyling, career flow |
+| **p18** | Kampala city dressing, sky, ground |
+
+## 🧪 Dev tools
+
+```bash
+# render a screenshot of the running game (needs xvfb on linux)
+godot --path . tools/capture.tscn -- --frames=300 --out=/tmp/shots
+
+# full deterministic playthrough + screenshots
+godot --path . tools/playtest2.tscn
+```
 
 ## ⚖️ Legal
 
-Gameplay inspired by Gameloft's Asphalt Nitro. All code and visuals in this repo are original.
+All third-party 3D art is **CC0 (public domain)**. All audio is generated by this
+repo's own scripts. No assets from Asphalt Nitro, Need for Speed or any other
+commercial game are used. See [ATTRIBUTIONS.md](ATTRIBUTIONS.md).

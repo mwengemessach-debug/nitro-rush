@@ -12,7 +12,7 @@ const NITRO_SPEED := 78.0      # m/s (~280 km/h)
 const ACCEL := 24.0
 const TURN_RATE := 1.6
 const DRIFT_TURN_RATE := 2.9
-const ROAD_HALF := 10.0
+var ROAD_HALF := 10.0
 const NITRO_DRAIN := 0.28
 const DRIFT_FILL := 0.32
 const SEG := 4.0
@@ -26,6 +26,7 @@ var go_timer := 3.2
 var paused := false
 var finish_rank := 1
 var menu_t := 0.0
+var _car_slot := 0
 
 var track_pts: Array[Vector3] = []
 var track_tan: Array[Vector3] = []
@@ -77,6 +78,8 @@ class CarState extends RefCounted:
 	var finished := false
 	var is_player := false
 	var cname := "RIVAL"
+	var rival_name := ""
+	var lap_armed := false
 	var ai_offset := 0.0
 	var ai_speed := 46.0
 	var color := Color(1.0, 0.2, 0.1)
@@ -97,9 +100,13 @@ func _ready() -> void:
 	build_track()
 	build_city()
 	build_start_line()
+	load_fleet()
 	build_cars()
 	build_audio()
 	build_hud()
+	build_story_audio()
+	apply_district()
+	chapter_index = 0
 
 func build_world() -> void:
 	var env := Environment.new()

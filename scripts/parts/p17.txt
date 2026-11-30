@@ -1,0 +1,322 @@
+# ============================================================
+#  NITRO RUSH: KAMPALA - story engine and district hooks (part p17)
+#  Wires the Uganda content into the existing race loop:
+#   - restyles the world (sky, road, kerbs) per district
+#   - plays the chapter dialogue before and after each race
+#   - advances the career and names the rivals
+# ============================================================
+
+# ---------------------------------------------------------------- career
+func current_chapter() -> Dictionary:
+	var chapters: Array = STORY["chapters"]
+	return chapters[clampi(chapter_index, 0, chapters.size() - 1)]
+
+
+func current_district() -> Dictionary:
+	var ch := current_chapter()
+	return DISTRICTS.get(str(ch["district"]), DISTRICTS["katwe"])
+
+
+## Applies a district's look to the world the base game already built.
+func apply_district() -> void:
+	var d := current_district()
+
+	# --- sky, fog and light
+	for child in get_children():
+		if child is WorldEnvironment:
+			var we := child as WorldEnvironment
+			if we.environment != null:
+				var env := we.environment
+				env.background_mode = Environment.BG_COLOR
+				env.background_color = d["sky"]
+				env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+				env.ambient_light_color = d["ambient"]
+				env.ambient_light_energy = 1.05
+				env.glow_enabled = true
+				env.glow_strength = 1.0
+				env.glow_bloom = 0.08
+				env.fog_enabled = true
+				env.fog_light_color = d["horizon"]
+				env.fog_density = 0.0011
+		elif child is DirectionalLight3D:
+			var sun := child as DirectionalLight3D
+			sun.light_color = d["sun"]
+			sun.light_energy = float(d["sun_energy"])
+			sun.rotation_degrees = Vector3(-42.0, 34.0, 0.0)
+			sun.shadow_enabled = true
+
+	# --- road surface colour (the neon strips stay; they read as Ugandan
+	#     market lanterns at night and as painted kerbs by day)
+	_restyle_road(d)
+
+	# --- world dressing: real Ugandan street clutter
+	upgrade_sky()
+	repaint_ground()
+	if track_pts.size() > 10:
+		dress_city()
+
+	# --- banner
+	story_banner_title = str(current_chapter()["title"])
+	story_banner_sub = str(d["name"]) + "  -  " + str(d["region"])
+	story_banner_t = 5.5
+
+
+func _restyle_road(d: Dictionary) -> void:
+	for mi in find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null or not (m.mesh is ArrayMesh):
+			continue
+		var mat := m.get_active_material(0)
+		if not (mat is StandardMaterial3D):
+			continue
+		var std := mat as StandardMaterial3D
+		# the wide flat dark surface under the neon strips is the road itself
+		if m.mesh.get_surface_count() > 0 and std.emission_enabled == false \
+				and std.albedo_color.v < 0.35 and std.albedo_color.s < 0.4:
+			std.albedo_color = d["road"]
+			std.roughness = 0.92
+			std.metallic = 0.02
+
+
+# ---------------------------------------------------------------- rivals
+func name_the_rivals() -> void:
+	var used := {}
+	for c in cars:
+		if c.is_player:
+			c.cname = "MOSE"
+		elif c.rival_name == "":
+			# the chapter rival takes the lead car, the rest get street names
+			var pick := ""
+			for n: String in RIVAL_NAMES:
+				if not used.has(n) and (pick == "" or n == str(current_chapter()["rival"])):
+					pick = n
+			if pick == "":
+				pick = "RIVAL"
+			used[pick] = true
+			c.rival_name = pick
+			c.cname = pick
+
+
+# ---------------------------------------------------------------- dialogue
+func begin_dialogue(lines: Array, on_done: Callable = Callable()) -> void:
+	dialogue_lines = lines.duplicate()
+	dialogue_at = 0
+	dialogue_active = true
+	dialogue_on_done = on_done
+	_show_line(0)
+	player_frozen_for_dialogue(true)
+	# the menu furniture must not sit under the dialogue box
+	if title_lbl != null: title_lbl.visible = false
+	if sub_lbl != null: sub_lbl.visible = false
+	if hint_lbl != null: hint_lbl.visible = false
+	if speed_lbl != null: speed_lbl.visible = false
+
+
+func player_frozen_for_dialogue(frozen: bool) -> void:
+	if frozen:
+		for c in cars:
+			c.speed = 0.0
+
+
+func _show_line(i: int) -> void:
+	if i >= dialogue_lines.size():
+		_end_dialogue()
+		return
+	var line: Array = dialogue_lines[i]
+	dialogue_speaker = str(line[0])
+	dialogue_text = str(line[1])
+	dialogue_chars = 0.0
+
+
+func advance_dialogue() -> void:
+	if not dialogue_active:
+		return
+	# first press completes the typewriter, second moves on
+	var shown := int(dialogue_chars)
+	if shown < dialogue_text.length():
+		dialogue_chars = float(dialogue_text.length())
+		return
+	dialogue_at += 1
+	if speed_lbl != null: speed_lbl.visible = true
+	if dialogue_at >= dialogue_lines.size():
+		_end_dialogue()
+	else:
+		_show_line(dialogue_at)
+
+
+func _end_dialogue() -> void:
+	dialogue_active = false
+	dialogue_lines = []
+	var cb := dialogue_on_done
+	dialogue_on_done = Callable()
+	if cb.is_valid():
+		cb.call()
+
+
+func tick_dialogue(delta: float) -> void:
+	if not dialogue_active:
+		return
+	dialogue_chars += delta * 46.0
+
+
+func visible_dialogue() -> String:
+	return dialogue_text.substr(0, clampi(int(dialogue_chars), 0, dialogue_text.length()))
+
+
+# ---------------------------------------------------------------- drawing
+func draw_dialogue(c: Control) -> void:
+	if not dialogue_active:
+		return
+	var vp := c.get_viewport_rect().size
+	var box_h := 132.0
+	var box := Rect2(Vector2(28.0, vp.y - box_h - 26.0), Vector2(vp.x - 56.0, box_h))
+	c.draw_rect(box, Color(0.02, 0.03, 0.06, 0.90))
+	c.draw_rect(box, Color(0.95, 0.77, 0.26, 0.75), false, 2.0)
+	var font := ThemeDB.fallback_font
+	# speaker plate
+	var plate := Rect2(box.position + Vector2(16.0, -17.0), Vector2(200.0, 34.0))
+	c.draw_rect(plate, Color(0.95, 0.77, 0.26))
+	c.draw_string(font, plate.position + Vector2(12.0, 23.0), dialogue_speaker,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.05, 0.05, 0.08))
+	# body text, wrapped by hand so it works on any resolution
+	var text := visible_dialogue()
+	var max_w := box.size.x - 44.0
+	var words := text.split(" ")
+	var line := ""
+	var y := box.position.y + 44.0
+	for w in words:
+		var probe := (line + " " + w) if line != "" else str(w)
+		if font.get_string_size(probe, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x > max_w:
+			c.draw_string(font, Vector2(box.position.x + 22.0, y), line,
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.94, 0.96, 1.0))
+			line = str(w)
+			y += 25.0
+		else:
+			line = probe
+	if line != "":
+		c.draw_string(font, Vector2(box.position.x + 22.0, y), line,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.94, 0.96, 1.0))
+	# continue hint
+	c.draw_string(font, Vector2(box.position.x + box.size.x - 168.0, box.position.y + 26.0),
+		"> TAP / SPACE", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.95, 0.77, 0.26, 0.9))
+
+
+func draw_story_banner(c: Control, delta: float) -> void:
+	if story_banner_t <= 0.0:
+		return
+	story_banner_t -= delta
+	var alpha := clampf(story_banner_t / 1.2, 0.0, 1.0)
+	var vp := c.get_viewport_rect().size
+	var font := ThemeDB.fallback_font
+	var title_size := 42
+	var tw := font.get_string_size(story_banner_title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
+	c.draw_string(font, Vector2(vp.x * 0.5 - tw * 0.5, 122.0), story_banner_title,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, title_size, Color(0.95, 0.77, 0.26, alpha))
+	var sub_size := 17
+	var sw := font.get_string_size(story_banner_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_size).x
+	c.draw_string(font, Vector2(vp.x * 0.5 - sw * 0.5, 150.0), story_banner_sub,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, sub_size, Color(0.92, 0.94, 1.0, alpha * 0.9))
+
+
+## Shown on the results screen after each chapter.
+func draw_chapter_result(c: Control, won: bool) -> void:
+	var vp := c.get_viewport_rect().size
+	var font := ThemeDB.fallback_font
+	var ch := current_chapter()
+	var title := "CHAPTER CLEARED" if won else "TRY AGAIN"
+	var col := Color(0.10, 0.85, 0.60) if won else Color(0.95, 0.35, 0.20)
+	var t := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 52).x
+	c.draw_string(font, Vector2(vp.x * 0.5 - t * 0.5, vp.y * 0.40), title,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 52, col)
+	var sub := str(ch["title"]) + "  -  " + str(ch["subtitle"])
+	var sw := font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+	c.draw_string(font, Vector2(vp.x * 0.5 - sw * 0.5, vp.y * 0.40 + 34.0), sub,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.92, 0.94, 1.0))
+	# chapter progress
+	var total: int = (STORY["chapters"] as Array).size()
+	var prog := "CHAPTER %d OF %d" % [chapter_index + 1, total]
+	var pw := font.get_string_size(prog, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	c.draw_string(font, Vector2(vp.x * 0.5 - pw * 0.5, vp.y * 0.40 + 64.0), prog,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.95, 0.77, 0.26))
+
+
+# ---------------------------------------------------------------- flow
+func on_race_start() -> void:
+	apply_district()
+	name_the_rivals()
+	var ch := current_chapter()
+	begin_dialogue(ch["intro"], func() -> void:
+		start_race()
+		story_banner_t = 4.0
+	)
+
+
+func after_finish(won: bool) -> void:
+	var ch := current_chapter()
+	begin_dialogue(ch["outro"], func() -> void:
+		if won:
+			var chapters: Array = STORY["chapters"]
+			chapter_index = mini(chapter_index + 1, chapters.size() - 1)
+			restart()
+		else:
+			restart()
+	)
+var cam_override := false
+
+# ---------------------------------------------------------------- audio
+## Replaces the base game's oscillator with the generated engine, skid and
+## music loops. Everything is played from res://assets so it ships in the APK.
+
+const MUSIC_TRACK := "res://assets/music/race_kampala.wav"
+
+var music_player: AudioStreamPlayer = null
+var action_player: AudioStreamPlayer = null
+var _music_started := false
+
+
+func build_story_audio() -> void:
+	music_player = AudioStreamPlayer.new()
+	music_player.name = "MusicEngine"
+	music_player.bus = "Master"
+	music_player.volume_db = -13.0
+	add_child(music_player)
+	var track := _load_loop(MUSIC_TRACK)
+	if track != null:
+		music_player.stream = track
+		music_player.play()
+
+	action_player = AudioStreamPlayer.new()
+	action_player.name = "Action"
+	action_player.volume_db = -6.0
+	add_child(action_player)
+
+
+func _load_loop(path: String) -> AudioStream:
+	if not ResourceLoader.exists(path):
+		return null
+	var s: AudioStream = load(path)
+	if s is AudioStreamWAV:
+		var w := s as AudioStreamWAV
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		w.loop_begin = 0
+		w.loop_end = int(w.get_length() * w.mix_rate)
+	return s
+
+
+func play_action(sfx_path: String, vol: float = -6.0, pitch: float = 1.0) -> void:
+	if action_player == null:
+		return
+	if not ResourceLoader.exists(sfx_path):
+		return
+	action_player.stream = load(sfx_path)
+	action_player.volume_db = vol
+	action_player.pitch_scale = pitch
+	action_player.play()
+
+
+## Duck the music while the lads are talking.
+func tick_story_audio(delta: float) -> void:
+	if music_player == null:
+		return
+	var want := -20.0 if dialogue_active else -13.0
+	music_player.volume_db = lerpf(music_player.volume_db, want, clampf(delta * 3.0, 0.0, 1.0))
