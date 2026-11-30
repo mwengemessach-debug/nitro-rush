@@ -22,6 +22,9 @@ wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_
 mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
 unzip -o -q Godot_v4.3-stable_export_templates.tpz -d /tmp/templates
 cp /tmp/templates/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+echo "installed templates:"
+ls -la "$HOME/.local/share/godot/export_templates/4.3.stable/" | head -20
+ls "$HOME/.local/share/godot" 
 
 echo "=== [4/7] Debug keystore ==="
 mkdir -p ci
@@ -53,8 +56,24 @@ echo "main.gd assembled: $(wc -l < scripts/main.gd) lines"
 ./Godot_v4.3-stable_linux.x86_64 --headless --import . > import.log 2>&1 || true
 ./Godot_v4.3-stable_linux.x86_64 --headless --import . >> import.log 2>&1 || true
 mkdir -p builds
-./Godot_v4.3-stable_linux.x86_64 --headless --export-debug "Android" builds/NitroRush.apk
-test -f builds/NitroRush.apk
+# Export (verbose so any preset/sdk complaint is actually printed)
+set +e
+./Godot_v4.3-stable_linux.x86_64 --headless --verbose --export-debug "Android" builds/NitroRush.apk 2>&1 | tee export.log
+EXPORT_RC=${PIPESTATUS[0]}
+set -e
+if [ ! -f builds/NitroRush.apk ]; then
+  echo "!!! EXPORT FAILED (rc=$EXPORT_RC) - last 60 lines of export.log:"
+  tail -60 export.log
+  echo "--- environment diagnostics ---"
+  echo "sdk path: ${ANDROID_HOME:-unset} / ${ANDROID_SDK_ROOT:-unset}"
+  ls -d "$HOME/.local/share/godot/export_templates"/* 2>/dev/null || echo "no export templates dir!"
+  ls -la "$HOME/.local/share/godot/export_templates"/*/ 2>/dev/null | head -20 || true
+  grep -E "android_sdk_path|java_sdk_path|debug_keystore|adb|jarsigner" \
+    "$HOME/.config/godot/editor_settings-4.3.tres" 2>/dev/null || echo "no editor settings!"
+  echo "--- export_presets.cfg ---"
+  cat export_presets.cfg
+  exit 1
+fi
 ls -la builds/
 
 echo "=== [7/7] Publish APK to GitHub Releases ==="
