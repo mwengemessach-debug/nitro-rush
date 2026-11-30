@@ -99,8 +99,13 @@ func upgrade_sky() -> void:
 			env.background_mode = Environment.BG_SKY
 			var sky := Sky.new()
 			var mat := ProceduralSkyMaterial.new()
-			mat.sky_top_color = d["sky"]
+			# the default 0.15 sky curve snaps from top colour to horizon colour
+			# in a hard band, which read as a storm ceiling over every circuit.
+			# Lift the top slightly and blend it out over a wide curve.
+			var sky_top: Color = (d["sky"] as Color).lerp(d["horizon"] as Color, 0.34)
+			mat.sky_top_color = sky_top
 			mat.sky_horizon_color = d["horizon"]
+			mat.sky_curve = 0.48
 			mat.ground_bottom_color = d["road"]
 			mat.ground_horizon_color = d["horizon"]
 			mat.sky_energy_multiplier = 1.0
@@ -124,10 +129,11 @@ func repaint_ground() -> void:
 	var ground_col: Color = d["road"] * 1.35
 	ground_col.a = 1.0
 	for child in get_children():
-		if child is MeshInstance3D and child.name == "":
-			var mi := child as MeshInstance3D
-			if mi.mesh is PlaneMesh and (mi.mesh as PlaneMesh).size.x >= 1000.0:
-				var mat := StandardMaterial3D.new()
-				mat.albedo_color = ground_col.darkened(0.35)
-				mat.roughness = 1.0
-				mi.material_override = mat
+		if not (child is MeshInstance3D):
+			continue
+		var mi := child as MeshInstance3D
+		if mi.mesh is PlaneMesh and (mi.mesh as PlaneMesh).size.x >= 1000.0:
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = ground_col.darkened(0.42)
+			mat.roughness = 1.0
+			mi.material_override = mat

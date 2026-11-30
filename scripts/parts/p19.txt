@@ -197,6 +197,7 @@ func takedown(victim: CarState, by: CarState) -> void:
 	victim.drift_score = 0.0
 	shake = maxf(shake, 0.55)
 	spawn_puff(victim.pos)
+	kick_body(victim, 0.85)
 	if by.is_player:
 		var bonus := 15000
 		career["takedowns"] = int(career.get("takedowns", 0)) + 1
@@ -214,6 +215,7 @@ func wall_hit(c: CarState, delta: float) -> void:
 	c.speed *= 1.0 - clampf(2.6 * delta, 0.0, 0.45)
 	if c.into_wall > 0.45:
 		c.wall_t += delta
+		kick_body(c, 0.35 + c.into_wall * 0.3)
 		if c.is_player:
 			shake = maxf(shake, 0.35)
 			if c.wall_t > 0.7:
@@ -318,17 +320,17 @@ func draw_boost_vignette(c: Control) -> void:
 		return
 	var vp: Vector2 = c.get_viewport_rect().size
 	var s := vp.y / 720.0
-	var w := 90.0 * s
-	var blue := Color(0.25, 0.6, 1.0, 0.20)
-	var edge := Color(0.25, 0.6, 1.0, 0.0)
-	for i in 4:
+	# Each band is offset by 4 px, which left a 4 px gap between them and read
+	# as four separate translucent columns down the side of the frame at night.
+	# Overlap the bands and fade them outward instead.
+	var blue := Color(0.22, 0.55, 1.0, 0.26)
+	var w := 26.0 * s
+	for i in 8:
 		var a := blue
-		a.a = blue.a * (1.0 - float(i) * 0.22)
-		var t := float(i) * w * 0.34
-		c.draw_rect(Rect2(0, 0, vp.x, t), Color(0, 0, 0, 0))
-		c.draw_rect(Rect2(0, 0, t + 4.0, vp.y), a)
-		c.draw_rect(Rect2(vp.x - t - 4.0, 0, t + 4.0, vp.y), a)
-	edge.a = 0.01
+		a.a = blue.a * (1.0 - float(i) / 8.0)
+		var t := float(i) * w
+		c.draw_rect(Rect2(0.0, 0.0, t + w, vp.y), a)
+		c.draw_rect(Rect2(vp.x - t - w, 0.0, t + w, vp.y), a)
 
 
 func draw_drift_readout(c: Control) -> void:
@@ -554,7 +556,9 @@ func layout_hud(vp: Vector2) -> void:
 		hint_lbl.position.y = 300.0 * s
 	if flash_lbl != null:
 		flash_lbl.add_theme_font_size_override("font_size", int(34.0 * s))
-		flash_lbl.position.y = vp.y * 0.185
+		# the drift readout owns the centre of the screen now, so the money
+		# pop has to sit above it rather than through it
+		flash_lbl.position.y = vp.y * 0.105
 	if count_lbl != null:
 		count_lbl.add_theme_font_size_override("font_size", int(110.0 * s))
 		count_lbl.position.y = vp.y * 0.42
@@ -670,6 +674,7 @@ func rebuild_world_for_chapter() -> void:
 	repaint_ground()
 	dress_city()
 	build_barriers()
+	build_presence()
 	var p: Variant = player
 	if p != null:
 		var idx := index_at_distance(track_len - 3.0)

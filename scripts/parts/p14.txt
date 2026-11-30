@@ -199,6 +199,8 @@ func update_visuals(c: CarState) -> void:
 	for ch in c.node.get_children():
 		if ch is MeshInstance3D and ch.has_meta("front"):
 			ch.rotation.y = lerpf(ch.rotation.y, steer_vis * 0.45, 0.3)
+	# body roll, dive, squat and the skid ribbons (part p22)
+	presence_visuals(c, maxf(get_process_delta_time(), 0.0001))
 
 func update_all_visuals() -> void:
 	for c in cars:

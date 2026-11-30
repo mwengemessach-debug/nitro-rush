@@ -1,0 +1,1132 @@
+
+# ============================================================
+#  NITRO RUSH - part p22: PRESENCE PASS
+#
+#  The previous pass closed the *structural* gaps (road paint, tacho, drift
+#  chains, pickups). This one closes the ones that are about the world feeling
+#  alive and the car feeling physical -- the two things that most separate a
+#  real arcade racer from a demo:
+#
+#    1. the car does not react to anything (no roll, no dive, no squat)
+#    2. impacts are invisible (barriers are felt but never seen)
+#    3. drifts leave no mark on the tarmac
+#    4. the city ends exactly at the loop, so every horizon is empty
+#    5. no roadside art: no signs, no bunting, no crowd, no start lights
+#    6. one flat light grade for every district
+#    7. the engine is a single unchanging hum (no gears, no wind)
+# ============================================================
+
+# ------------------------------------------------------------ roots
+var _presence_root: Node3D = null
+var _crowd_mm: MultiMeshInstance3D = null
+var _crowd_data: Array = []
+var _start_lights: Array = []
+var _skid_mm: MultiMeshInstance3D = null
+var _skid_slots: Array = []
+var _skid_head := 0
+var _travel_root: Node3D = null
+var _travel_cells := {}
+var _travel_blocked := {}
+var _travel_t := 0.0
+var _audio_wind: AudioStreamPlayer = null
+
+const SKID_MAX := 288
+const SKID_LIFE := 9.0
+const CROWD_COUNT := 140
+const TRAVEL_CELL := 24.0
+const TRAVEL_RANGE := 96.0
+
+
+## Builds everything this pass adds to the world. Safe to call twice: each
+## section frees its own previous root first.
+func build_presence() -> void:
+	# car instance ids are recycled by build_cars(), so the per-car caches have
+	# to be dropped or a rebuilt car inherits a corpse's roll angle
+	_body_state.clear()
+	_last_heading.clear()
+	_last_speed.clear()
+	_last_y.clear()
+	_skid_last.clear()
+	build_street_art()
+	build_crowd()
+	build_skid_layer()
+	build_verge()
+	texture_ground()
+	build_travel_city()
+	build_horizon_ring()
+	apply_night_pass()
+	build_presence_audio()
+
+
+# ------------------------------------------------------------ street art
+## Signboards, festival bunting and the start gantry's countdown lights.
+## Asphalt and NFS both use roadside signage to sell place; a bare circuit
+## reads as a tech demo no matter how good the tarmac is.
+const SIGN_WORDS := [
+	"KATWE", "OWINO", "ROLEX 2K", "BODA STAGE", "WORKSHOP", "FUEL",
+	"JINJA RD", "NILE", "MARKET", "SIMBA", "MBALE", "SIPI",
+]
+const SIGN_TINTS := [
+	Color(1.0, 0.78, 0.16), Color(0.25, 0.95, 0.72), Color(1.0, 0.35, 0.45),
+	Color(0.40, 0.72, 1.0), Color(0.95, 0.95, 0.92),
+]
+
+
+func build_street_art() -> void:
+	var root := Node3D.new()
+	root.name = "StreetArt"
+	add_child(root)
+	if track_len <= 0.0:
+		return
+	# On the tight circuits the barrier line runs close enough to the racing
+	# surface that a 7 m board at the verge would sit in it. Signage only where
+	# there is genuinely room outside the wall.
+	var boards := 14 if ROAD_HALF >= 8.2 else 8
+	for i in boards:
+		var idx := index_at_distance((float(i) + 0.35) / float(boards) * track_len)
+		var side := 1.0 if i % 2 == 0 else -1.0
+		var word: String = SIGN_WORDS[i % SIGN_WORDS.size()]
+		var tint: Color = SIGN_TINTS[i % SIGN_TINTS.size()]
+		root.add_child(_make_signboard(idx, side, word, tint))
+	# bunting across the road: Ugandan flag colours, only on the wider circuits
+	if ROAD_HALF > 8.5:
+		for k in 5:
+			var bi := index_at_distance((float(k) + 0.5) / 5.0 * track_len)
+			var bunting := _make_bunting(bi)
+			if bunting != null:
+				root.add_child(bunting)
+	build_start_lights(root)
+
+
+func _make_signboard(idx: int, side: float, text: String, tint: Color) -> Node3D:
+	var root := Node3D.new()
+	var p: Vector3 = track_pts[idx] + right_of(idx) * side * (ROAD_HALF + 3.6)
+	root.position = p
+	var yaw := atan2(track_tan[idx].x, track_tan[idx].z)
+	# a billboard has to face the traffic that reads it, and angle in toward
+	# the carriageway rather than stand parallel to the barrier
+	root.rotation.y = yaw + PI + (-0.42 if side > 0.0 else 0.42)
+
+	var panel := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(6.2, 2.5, 0.32)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = tint.darkened(0.62)
+	mat.roughness = 0.55
+	mat.metallic = 0.25
+	bm.material = mat
+	panel.mesh = bm
+	panel.position = Vector3(0.0, 7.6, 0.0)
+	root.add_child(panel)
+
+	var leg_mat := StandardMaterial3D.new()
+	leg_mat.albedo_color = Color(0.30, 0.30, 0.34)
+	leg_mat.roughness = 0.7
+	for s: float in [-1.0, 1.0]:
+		var leg := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.16
+		cm.bottom_radius = 0.24
+		cm.height = 7.6
+		cm.material = leg_mat
+		leg.mesh = cm
+		leg.position = Vector3(s * 2.3, 3.8, 0.0)
+		root.add_child(leg)
+
+	# Label3D is a real 3D label with an outline, which is how you get legible
+	# signage without authoring a texture for every word.
+	var lbl := Label3D.new()
+	lbl.text = text
+	lbl.font_size = 120
+	lbl.pixel_size = 0.0095
+	lbl.outline_size = 22
+	lbl.double_sided = false
+	lbl.modulate = tint
+	lbl.outline_modulate = Color(0.02, 0.02, 0.03, 0.9)
+	lbl.position = Vector3(0.0, 7.6, 0.20)
+	root.add_child(lbl)
+	return root
+
+
+## A sagging line of little triangular flags across the carriageway.
+func _make_bunting(idx: int) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var span: float = ROAD_HALF * 2.0 + 5.0
+	var a: Vector3 = track_pts[idx]
+	var r: Vector3 = right_of(idx)
+	var base := Vector3(0, 6.4, 0)
+	var cols := [Color(0.10, 0.10, 0.10), Color(0.98, 0.78, 0.10), Color(0.86, 0.16, 0.18)]
+	var flags := 13
+	for k in flags:
+		var t0 := float(k) / float(flags)
+		var t1 := float(k + 1) / float(flags)
+		var tm := (t0 + t1) * 0.5
+		var p0: Vector3 = a - r * (span * 0.5) + r * span * t0 + base
+		var p1: Vector3 = a - r * (span * 0.5) + r * span * t1 + base
+		var pm: Vector3 = a - r * (span * 0.5) + r * span * tm + base
+		var sag0 := -sin(t0 * PI) * 0.85
+		var sag1 := -sin(t1 * PI) * 0.85
+		var sagm := -sin(tm * PI) * 0.85
+		st.set_color(cols[k % cols.size()])
+		st.add_vertex(p0 + Vector3(0, sag0, 0))
+		st.add_vertex(p1 + Vector3(0, sag1, 0))
+		st.add_vertex(pm + Vector3(0, sagm - 0.62, 0))
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## Five lamps on the gantry that count the field down, like a real start rig.
+func build_start_lights(root: Node3D) -> void:
+	_start_lights.clear()
+	if track_pts.is_empty():
+		return
+	var p: Vector3 = track_pts[0]
+	var r: Vector3 = right_of(0)
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.34
+	mesh.height = 0.68
+	for k in 5:
+		var mi := MeshInstance3D.new()
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.12, 0.05, 0.05)
+		mat.emission_enabled = true
+		mat.emission = Color(0.25, 0.05, 0.03)
+		mat.emission_energy_multiplier = 0.2
+		mesh.material = mat
+		mi.mesh = mesh
+		mi.position = p + r * (float(k) - 2.0) * 1.15 + Vector3(0, 8.0, 0)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+		_start_lights.append(mi)
+	update_start_lights(0.0)
+
+
+func update_start_lights(_delta: float) -> void:
+	if _start_lights.is_empty():
+		return
+	var lit := 0
+	var green := false
+	if state == GState.COUNTDOWN:
+		lit = clampi(1 + int(state_t / 0.75), 0, 5)
+	elif state == GState.RACE:
+		if race_time < 1.2:
+			lit = 5
+			green = true
+		else:
+			lit = 0
+	for k in _start_lights.size():
+		var mi: MeshInstance3D = _start_lights[k]
+		if not is_instance_valid(mi):
+			continue
+		var mat: StandardMaterial3D = mi.get_active_material(0)
+		if mat == null:
+			continue
+		var on := k < lit
+		if on and green:
+			mat.emission = Color(0.25, 1.0, 0.35)
+			mat.emission_energy_multiplier = 2.6
+			mat.albedo_color = Color(0.16, 0.55, 0.22)
+		elif on:
+			mat.emission = Color(1.0, 0.16, 0.10)
+			mat.emission_energy_multiplier = 2.4
+			mat.albedo_color = Color(0.55, 0.10, 0.08)
+		else:
+			mat.emission = Color(0.25, 0.05, 0.03)
+			mat.emission_energy_multiplier = 0.2
+			mat.albedo_color = Color(0.12, 0.05, 0.05)
+
+
+# ------------------------------------------------------------ crowd
+## Spectators lining the barriers. They are one MultiMesh, so this is a single
+## draw call, and they bob on a per-instance phase so the verge is not static.
+func build_crowd() -> void:
+	if _crowd_mm != null and is_instance_valid(_crowd_mm):
+		_crowd_mm.queue_free()
+	_crowd_data.clear()
+	if track_len <= 0.0:
+		return
+	var mesh := CapsuleMesh.new()
+	mesh.radius = 0.26
+	mesh.height = 1.05
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.85
+	mesh.material = mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = CROWD_COUNT
+	var shirts := [
+		Color(0.92, 0.24, 0.20), Color(0.98, 0.80, 0.16), Color(0.20, 0.62, 0.92),
+		Color(0.30, 0.80, 0.44), Color(0.95, 0.95, 0.96), Color(0.72, 0.30, 0.86),
+		Color(0.30, 0.32, 0.36),
+	]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 90_217
+	for i in CROWD_COUNT:
+		# cluster at corners: a crowd stands where the cars slow down
+		var d := float(i) / float(CROWD_COUNT) * track_len
+		var idx := index_at_distance(d)
+		var side := 1.0 if i % 2 == 0 else -1.0
+		var off: float = ROAD_HALF + rng.randf_range(1.9, 4.6)
+		var p: Vector3 = track_pts[idx] + right_of(idx) * side * off
+		var s := rng.randf_range(0.88, 1.14)
+		_crowd_data.append({
+			"pos": p + Vector3(0, 0.52 * s, 0),
+			"scale": s,
+			"phase": rng.randf() * TAU,
+		})
+		mm.set_instance_color(i, shirts[rng.randi() % shirts.size()])
+	_crowd_mm = MultiMeshInstance3D.new()
+	_crowd_mm.multimesh = mm
+	_crowd_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_crowd_mm.name = "Crowd"
+	add_child(_crowd_mm)
+	update_crowd(0.0)
+
+
+func update_crowd(_delta: float) -> void:
+	if _crowd_mm == null or not is_instance_valid(_crowd_mm):
+		return
+	var t := menu_t
+	for i in _crowd_data.size():
+		var e: Dictionary = _crowd_data[i]
+		var s: float = e["scale"]
+		var bob := sin(t * 3.4 + float(e["phase"])) * 0.055
+		var xf := Transform3D(
+			Basis().scaled(Vector3(s, s * (1.0 + bob * 0.5), s)),
+			e["pos"] + Vector3(0, bob, 0))
+		_crowd_mm.multimesh.set_instance_transform(i, xf)
+
+
+# ------------------------------------------------------------ skid marks
+## Drifts and hard braking lay rubber on the tarmac. This is the single
+## cheapest thing that makes a driving game look real, and both references
+## do it constantly.
+func build_skid_layer() -> void:
+	if _skid_mm != null and is_instance_valid(_skid_mm):
+		_skid_mm.queue_free()
+	_skid_slots.clear()
+	_skid_head = 0
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.035, 0.033, 0.036, 0.75)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	quad.material = mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = quad
+	mm.instance_count = SKID_MAX
+	var zero := Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO)
+	for i in SKID_MAX:
+		mm.set_instance_transform(i, zero)
+		mm.set_instance_color(i, Color(1, 1, 1, 0))
+		_skid_slots.append({ "used": false, "life": 0.0 })
+	_skid_mm = MultiMeshInstance3D.new()
+	_skid_mm.multimesh = mm
+	_skid_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_skid_mm.name = "SkidMarks"
+	add_child(_skid_mm)
+
+
+func _skid_emit(a: Vector3, b: Vector3) -> void:
+	if _skid_mm == null or not is_instance_valid(_skid_mm):
+		return
+	var seg := b - a
+	var length := seg.length()
+	if length < 0.05:
+		return
+	var d := seg / length
+	var side := Vector3(-d.z, 0.0, d.x)
+	var slot: int = _skid_head
+	_skid_head = (_skid_head + 1) % SKID_MAX
+	_skid_slots[slot]["used"] = true
+	_skid_slots[slot]["life"] = SKID_LIFE
+	var basis := Basis(side * 0.30, d * length, Vector3.UP)
+	_skid_mm.multimesh.set_instance_transform(slot,
+		Transform3D(basis, (a + b) * 0.5 + Vector3(0, 0.022, 0)))
+	_skid_mm.multimesh.set_instance_color(slot, Color(1, 1, 1, 0.9))
+
+
+func step_skid(delta: float) -> void:
+	if _skid_mm == null or not is_instance_valid(_skid_mm):
+		return
+	for i in SKID_MAX:
+		var s: Dictionary = _skid_slots[i]
+		if not bool(s["used"]):
+			continue
+		s["life"] = float(s["life"]) - delta
+		if float(s["life"]) <= 0.0:
+			s["used"] = false
+			_skid_mm.multimesh.set_instance_color(i, Color(1, 1, 1, 0))
+			_skid_mm.multimesh.set_instance_transform(i,
+				Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO))
+		else:
+			# fade over the last two seconds only, so fresh marks stay dark
+			var f := clampf(float(s["life"]) / 2.0, 0.0, 1.0)
+			_skid_mm.multimesh.set_instance_color(i, Color(1, 1, 1, f * 0.9))
+
+
+## Called per car from update_visuals: lays two ribbons from the rear tyres
+## whenever the car is sliding or stood on the brakes.
+func update_skid_marks(c: CarState) -> void:
+	if c.node == null or not is_instance_valid(c.node):
+		return
+	var laying: bool = c.drifting and c.speed > 7.0
+	if c.is_player and brake_held() and c.speed > 12.0:
+		laying = true
+	var fwd := Vector3(sin(c.heading), 0.0, cos(c.heading))
+	var right := Vector3(fwd.z, 0.0, -fwd.x)
+	var back := c.pos - fwd * 1.35
+	var left_pt := back - right * 0.78 + Vector3(0, 0.0, 0)
+	var right_pt := back + right * 0.78
+	var key: int = c.get_instance_id()
+	if not laying:
+		_skid_last.erase(key)
+		return
+	if not _skid_last.has(key):
+		_skid_last[key] = { "l": left_pt, "r": right_pt }
+		return
+	var prev: Dictionary = _skid_last[key]
+	var pl: Vector3 = prev["l"]
+	var pr: Vector3 = prev["r"]
+	if left_pt.distance_to(pl) < 0.45:
+		return
+	if left_pt.distance_to(pl) < 5.0:
+		_skid_emit(pl, left_pt)
+	if right_pt.distance_to(pr) < 5.0:
+		_skid_emit(pr, right_pt)
+	_skid_last[key] = { "l": left_pt, "r": right_pt }
+
+
+var _skid_last := {}
+
+
+# ------------------------------------------------------------ travelling city
+## The circuit is a closed loop about a kilometre round, and the old city ring
+## stopped dead at its edge, so the horizon was always empty. This keeps a
+## ring of buildings alive around the camera and recycles them as you move, so
+## the city is effectively endless and a lap feels like crossing a city.
+func build_travel_city() -> void:
+	if _travel_root != null and is_instance_valid(_travel_root):
+		_travel_root.queue_free()
+	_travel_root = Node3D.new()
+	_travel_root.name = "TravelCity"
+	add_child(_travel_root)
+	_travel_cells.clear()
+	_travel_t = 0.0
+	_compute_travel_blocked()
+	_travel_scatter(track_pts[0] if not track_pts.is_empty() else Vector3.ZERO)
+
+
+## Cells the circuit passes through are left empty, so a tower never lands in
+## the racing surface or the pit straight.
+func _compute_travel_blocked() -> void:
+	_travel_blocked.clear()
+	for i in range(0, n_pts, 3):
+		var p: Vector3 = track_pts[i]
+		var gx := int(floor(p.x / TRAVEL_CELL))
+		var gz := int(floor(p.z / TRAVEL_CELL))
+		# two rings: a block authored 24 m away can still reach 7 m inward, so
+		# one clear cell is not enough to keep the racing surface open
+		for dx in range(-2, 3):
+			for dz in range(-2, 3):
+				_travel_blocked[_cell_key(gx + dx, gz + dz)] = true
+
+
+func _cell_key(gx: int, gz: int) -> String:
+	return "%d|%d" % [gx, gz]
+
+
+func _travel_scatter(around: Vector3) -> void:
+	if _travel_root == null or not is_instance_valid(_travel_root):
+		return
+	var span := int(ceil(TRAVEL_RANGE / TRAVEL_CELL))
+	var cx := int(floor(around.x / TRAVEL_CELL))
+	var cz := int(floor(around.z / TRAVEL_CELL))
+	for dx in range(-span, span + 1):
+		for dz in range(-span, span + 1):
+			var gx := cx + dx
+			var gz := cz + dz
+			var key := _cell_key(gx, gz)
+			if _travel_cells.has(key) or _travel_blocked.has(key):
+				continue
+			var cell := _make_travel_cell(gx, gz, key)
+			if cell != null:
+				_travel_cells[key] = cell
+	# recycle: anything that has fallen a long way behind the camera
+	var cull := TRAVEL_RANGE * 1.45
+	var dead := []
+	for key in _travel_cells.keys():
+		var node: Node3D = _travel_cells[key]
+		if not is_instance_valid(node):
+			dead.append(key)
+			continue
+		if node.position.distance_to(around) > cull:
+			node.queue_free()
+			dead.append(key)
+	for key in dead:
+		_travel_cells.erase(key)
+
+
+func _make_travel_cell(gx: int, gz: int, _key: String) -> Node3D:
+	var d := current_district()
+	var rng := RandomNumberGenerator.new()
+	# deterministic per cell: the same block always looks the same, even after
+	# it has been recycled and rebuilt
+	rng.seed = hash(_key) ^ 0x5f3a
+	var per_cell := 7
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	var bx := BoxMesh.new()
+	bx.size = Vector3.ONE
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.78
+	mat.metallic = 0.12
+	bx.material = mat
+	mm.mesh = bx
+	mm.instance_count = per_cell
+	var base := Vector3((float(gx) + 0.5) * TRAVEL_CELL, 0.0, (float(gz) + 0.5) * TRAVEL_CELL)
+	# tint off the district so the skyline belongs to the place
+	var tint: Color = d.get("road", Color(0.2, 0.2, 0.24))
+	var accent: Color = d.get("line_a", Color(1.0, 0.8, 0.2))
+	for i in per_cell:
+		var w := rng.randf_range(7.0, 15.0)
+		var dep := rng.randf_range(7.0, 15.0)
+		var tall := rng.randf() < 0.16
+		var h := rng.randf_range(22.0, 58.0) if tall else rng.randf_range(6.0, 24.0)
+		var ox := rng.randf_range(-TRAVEL_CELL * 0.42, TRAVEL_CELL * 0.42)
+		var oz := rng.randf_range(-TRAVEL_CELL * 0.42, TRAVEL_CELL * 0.42)
+		var pos := Vector3(ox, h * 0.5, oz)
+		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(w, h, dep)), pos))
+		# cooler and slightly darker than the ground, so a block reads against
+		# the dirt instead of dissolving into it
+		var shade := rng.randf_range(0.10, 0.30)
+		var col := tint.lightened(shade) * Color(0.86, 0.92, 1.06)
+		if rng.randf() < 0.14:
+			# a few windows lit with the district's neon, so the skyline glows
+			col = col.lerp(accent, rng.randf_range(0.25, 0.55))
+		mm.set_instance_color(i, col)
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	_apply_windows(mi)
+	mi.position = base
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.set_meta("cell", base)
+	_travel_root.add_child(mi)
+	return mi
+
+
+func update_travel_city(delta: float) -> void:
+	if _travel_root == null or not is_instance_valid(_travel_root):
+		return
+	_travel_t += delta
+	if _travel_t < 0.4:
+		return
+	_travel_t = 0.0
+	var focus: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+	_travel_scatter(focus)
+
+
+# ------------------------------------------------------------ light grade
+## One grade for every district was the flattest thing left in the image.
+## Night districts get a cold, contrasty, bloomy grade; golden hour gets warm
+## saturation and softer shadows.
+func grade_district() -> void:
+	var d := current_district()
+	var sun_e: float = float(d.get("sun_energy", 1.5))
+	var night: float = clampf(1.0 - sun_e / 1.9, 0.0, 1.0)
+	for child in get_children():
+		if child is WorldEnvironment:
+			var we := child as WorldEnvironment
+			if we.environment == null:
+				continue
+			var env := we.environment
+			env.glow_enabled = true
+			env.glow_intensity = lerpf(0.55, 1.25, night)
+			env.glow_bloom = lerpf(0.03, 0.16, night)
+			env.glow_hdr_threshold = lerpf(1.15, 0.85, night)
+			env.adjustment_enabled = true
+			env.adjustment_brightness = lerpf(1.02, 0.94, night)
+			env.adjustment_contrast = lerpf(1.06, 1.20, night)
+			env.adjustment_saturation = lerpf(1.12, 1.22, night)
+			env.fog_light_color = d["horizon"]
+			env.fog_density = lerpf(0.0014, 0.0026, night)
+			env.fog_sky_affect = 0.30
+		elif child is DirectionalLight3D:
+			var sun := child as DirectionalLight3D
+			sun.light_color = d["sun"]
+			sun.light_energy = float(d["sun_energy"])
+			sun.shadow_enabled = true
+			sun.directional_shadow_max_distance = 140.0
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			# 0.03 was low enough to give the road self-shadow acne, which
+			# painted the tarmac black in bands. The normal bias is what
+			# actually fixes a large flat plane under a wide shadow frustum.
+			sun.shadow_bias = 0.14
+			sun.shadow_normal_bias = 1.8
+			sun.shadow_blur = 1.4
+			sun.light_angular_distance = 1.6
+
+
+# ------------------------------------------------------------ drivetrain feel
+## Body roll, dive and squat. None of this touches the physics: it is pure
+## presentation, which is exactly how arcade racers sell weight.
+var _body_state := {}
+var _last_heading := {}
+var _last_speed := {}
+var _last_y := {}
+
+
+func presence_visuals(c: CarState, delta: float) -> void:
+	if c.node == null or not is_instance_valid(c.node):
+		return
+	var model := c.node.get_node_or_null("Model")
+	if model == null:
+		return
+	var key: int = c.get_instance_id()
+	if not _body_state.has(key):
+		_body_state[key] = {
+			"roll": 0.0, "pitch": 0.0, "bump": 0.0, "squash": 0.0,
+			"base_pos": (model as Node3D).position,
+			"base_scale": (model as Node3D).scale,
+			"phase": randf() * TAU,
+		}
+		_last_heading[key] = c.heading
+		_last_speed[key] = c.speed
+		_last_y[key] = c.pos.y
+	var st: Dictionary = _body_state[key]
+
+	# --- yaw rate drives roll; the car leans out of the corner, like a real one
+	var yaw_rate: float = angle_diff(c.heading, float(_last_heading[key])) / maxf(delta, 0.0001)
+	_last_heading[key] = c.heading
+	var want_roll: float = clampf(-yaw_rate * c.speed * 0.0055, -0.16, 0.16)
+	want_roll += clampf(c.slip * 0.16 * signf(c.drift_dir if c.drifting else 0.0), -0.08, 0.08)
+
+	# --- longitudinal load transfer: nose lifts under power, dives on the brakes
+	var accel: float = (c.speed - float(_last_speed[key])) / maxf(delta, 0.0001)
+	_last_speed[key] = c.speed
+	var want_pitch: float = clampf(-accel * 0.0042, -0.075, 0.09)
+
+	# --- hill thump: the road lifting or dropping under the car reads as a bump
+	var dy: float = c.pos.y - float(_last_y[key])
+	_last_y[key] = c.pos.y
+	if absf(dy) > 0.16:
+		st["bump"] = minf(0.9, float(st["bump"]) + absf(dy) * 0.55)
+		st["squash"] = minf(1.0, float(st["squash"]) + absf(dy) * 0.9)
+		# rolling over a crest kicks up dust when the car is quick
+		if c.speed > 22.0 and randf() < 0.5:
+			_spawn_dust(c.pos, 1)
+
+	# --- spring back to rest
+	st["roll"] = lerpf(float(st["roll"]), want_roll, clampf(delta * 7.0, 0.0, 1.0))
+	st["pitch"] = lerpf(float(st["pitch"]), want_pitch, clampf(delta * 6.0, 0.0, 1.0))
+	st["bump"] = lerpf(float(st["bump"]), 0.0, clampf(delta * 6.5, 0.0, 1.0))
+	st["squash"] = lerpf(float(st["squash"]), 0.0, clampf(delta * 9.0, 0.0, 1.0))
+
+	var m3 := model as Node3D
+	var base_pos: Vector3 = st["base_pos"]
+	var base_scale: Vector3 = st["base_scale"]
+	m3.position = base_pos + Vector3(0.0, float(st["bump"]) * 0.16, 0.0)
+	m3.rotation.z = float(st["roll"])
+	m3.rotation.x = float(st["pitch"])
+	var sq: float = float(st["squash"])
+	m3.scale = Vector3(base_scale.x * (1.0 + sq * 0.05), base_scale.y * (1.0 - sq * 0.09), base_scale.z * (1.0 + sq * 0.05))
+
+	# --- wheels: spin and steer (the base game never animated the GLB wheels)
+	if c.is_player and state == GState.RACE:
+		animate_wheels(c.node, c.speed, steer_input(), delta)
+	else:
+		animate_wheels(c.node, c.speed, 0.0, delta)
+
+	update_skid_marks(c)
+
+
+## Called from wall_hit and takedown: an impact has to be *seen*, not just felt.
+func kick_body(c: CarState, amount: float) -> void:
+	var key: int = c.get_instance_id()
+	if not _body_state.has(key):
+		return
+	var st: Dictionary = _body_state[key]
+	st["squash"] = minf(1.0, float(st["squash"]) + amount)
+	st["roll"] = clampf(float(st["roll"]) + randf_range(-0.09, 0.09) * amount, -0.2, 0.2)
+	st["pitch"] = clampf(float(st["pitch"]) + amount * 0.05, -0.12, 0.12)
+	_spawn_dust(c.pos, 3 if amount > 0.5 else 1)
+
+
+## Tan dust, distinct from drift smoke and nitro flame.
+func _spawn_dust(pos: Vector3, n: int) -> void:
+	for i in n:
+		var m := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.20
+		sm.height = 0.40
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.52, 0.44, 0.33, 0.22)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm.material = mat
+		m.mesh = sm
+		m.position = pos + Vector3(randf_range(-0.7, 0.7), 0.22, randf_range(-0.7, 0.7))
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(m)
+		puffs.append({ "node": m, "life": 0.5 })
+
+
+# ------------------------------------------------------------ audio presence
+## A faked gearbox and wind rush. The old engine was one unchanging hum, which
+## is the most obvious "this is a prototype" audio cue there is.
+var _gear := 1
+
+
+func build_presence_audio() -> void:
+	var st: AudioStream = _looped_wav("res://assets/sfx/wind_loop.wav")
+	if st == null:
+		return
+	if _audio_wind != null and is_instance_valid(_audio_wind):
+		_audio_wind.queue_free()
+	_audio_wind = AudioStreamPlayer.new()
+	_audio_wind.stream = st
+	_audio_wind.volume_db = -50.0
+	add_child(_audio_wind)
+	_audio_wind.play()
+
+
+func _looped_wav(path: String) -> AudioStream:
+	if not ResourceLoader.exists(path):
+		return null
+	var s: AudioStream = load(path)
+	if s is AudioStreamWAV:
+		var w := (s as AudioStreamWAV).duplicate() as AudioStreamWAV
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		w.loop_begin = 0
+		var chans: int = 2 if w.stereo else 1
+		w.loop_end = int(w.data.size() / (2 * chans))
+		return w
+	return s
+
+
+func update_drivetrain(p: CarState, delta: float) -> void:
+	if p == null:
+		return
+	var v: float = clampf(p.speed / maxf(top_speed(), 1.0), 0.0, 1.0)
+	var g: int = 1 + int(floor(v * 5.99))
+	if g > _gear:
+		play_action("res://assets/sfx/gear_shift.wav", -13.0, 0.92)
+	_gear = g
+	if audio_engine != null:
+		# each gear sweeps its own band, so the engine note rises and drops
+		var band: float = clampf(v * 5.99 - float(_gear - 1), 0.0, 1.0)
+		audio_engine.pitch_scale = lerpf(0.78, 1.55, band) * lerpf(0.95, 1.08, float(_gear - 1) / 5.0)
+	if _audio_wind != null and is_instance_valid(_audio_wind):
+		var want: float = -46.0 + 30.0 * clampf(v, 0.0, 1.35)
+		_audio_wind.volume_db = lerpf(_audio_wind.volume_db, want, clampf(delta * 5.0, 0.0, 1.0))
+
+
+# ------------------------------------------------------------ lens wisps
+## Streaks at the very edge of the frame that stretch with speed. The radial
+## speed lines sell velocity in the middle of the screen; these crowd the
+## border the way a real chase camera's lens does, which is most of why the
+## reference shots read as fast even standing still.
+var _wisps: Array = []
+
+
+func draw_lens_wisps(c: Control) -> void:
+	if player == null:
+		return
+	var v: float = clampf(player.speed / maxf(top_speed(), 1.0), 0.0, 1.30)
+	var boost: float = 0.0
+	if player.drifting or (nitro_held() and player.nitro > 0.0):
+		boost = 0.35
+	var f: float = clampf((v - 0.20) / 0.80, 0.0, 1.0) + boost
+	if f <= 0.02:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	if _wisps.is_empty():
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 7_313
+		for i in 34:
+			_wisps.append({
+				"a": rng.randf() * TAU,
+				"r": rng.randf_range(0.62, 1.0),
+				"len": rng.randf_range(0.10, 0.26),
+				"t": rng.randf_range(0.0, 1.0),
+				"w": rng.randf_range(0.8, 2.2),
+			})
+	var centre := vp * 0.5
+	var reach: float = vp.length() * 0.55
+	for w in _wisps:
+		var a: float = float(w["a"]) + sin(menu_t * 0.2 + float(w["t"]) * TAU) * 0.05
+		var dir := Vector2(cos(a), sin(a) * 0.62)
+		var near: float = float(w["r"]) * reach * 0.82
+		var l: float = float(w["len"]) * reach * (0.35 + f * 1.5)
+		var p0 := centre + dir * near
+		var p1 := centre + dir * (near + l)
+		var alpha: float = clampf(f * 0.34, 0.0, 0.52) * (0.5 + 0.5 * float(w["t"]))
+		c.draw_line(p0, p1, Color(1.0, 1.0, 1.0, alpha), float(w["w"]) * (0.6 + f * 0.9), true)
+
+
+# ------------------------------------------------------------ verge + ground
+## Two things that were killing the wide shot: the road met the ground at a
+## hard edge with nothing in between, and the ground itself was one flat
+## colour to the horizon. Real streets stop being road and start being dirt
+## with a kerb in between, and the dirt has texture.
+const VERGE_W := 2.8
+
+
+func build_verge() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top := StandardMaterial3D.new()
+	top.albedo_color = Color(0.19, 0.18, 0.17)
+	top.roughness = 0.95
+	st.set_material(top)
+	if track_pts.is_empty():
+		return
+	var guard: int = n_pts
+	for side: float in [-1.0, 1.0]:
+		for i in guard:
+			var j := (i + 1) % guard
+			var ri: Vector3 = right_of(i) * side
+			var rj: Vector3 = right_of(j) * side
+			var a: Vector3 = track_pts[i]
+			var b: Vector3 = track_pts[j]
+			var y_top := 0.09
+			var ai: Vector3 = a + ri * ROAD_HALF
+			var ao: Vector3 = a + ri * (ROAD_HALF + VERGE_W)
+			var bi: Vector3 = b + rj * ROAD_HALF
+			var bo: Vector3 = b + rj * (ROAD_HALF + VERGE_W)
+			# flat top of the verge, slightly proud of the tarmac
+			st.set_normal(Vector3.UP)
+			st.add_vertex(ai + Vector3(0, y_top, 0))
+			st.add_vertex(ao + Vector3(0, y_top, 0))
+			st.add_vertex(bo + Vector3(0, y_top, 0))
+			st.add_vertex(ai + Vector3(0, y_top, 0))
+			st.add_vertex(bo + Vector3(0, y_top, 0))
+			st.add_vertex(bi + Vector3(0, y_top, 0))
+			# outer face, so the verge reads as raised rather than floating
+			st.set_normal(ri)
+			st.add_vertex(ao + Vector3(0, y_top, 0))
+			st.add_vertex(ao + Vector3(0, -0.16, 0))
+			st.add_vertex(bo + Vector3(0, -0.16, 0))
+			st.add_vertex(ao + Vector3(0, y_top, 0))
+			st.add_vertex(bo + Vector3(0, -0.16, 0))
+			st.add_vertex(bo + Vector3(0, y_top, 0))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.name = "Verge"
+	add_child(mi)
+
+
+## A tiling dirt texture under everything, so the world is not one flat fill.
+func texture_ground() -> void:
+	var d := current_district()
+	var noise := FastNoiseLite.new()
+	noise.seed = 4242
+	noise.frequency = 0.045
+	noise.fractal_octaves = 4
+	var size := 192
+	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
+	# the texture is a *modulation*, not the final colour: it stays near grey
+	# and the material albedo carries the dirt tone. Feeding a bright base into
+	# the texture with a white albedo blew the ground out into a flat orange
+	# plane across the whole shot.
+	var base: Color = Color(0.72, 0.70, 0.68)
+	for y in size:
+		for x in size:
+			var n := noise.get_noise_2d(float(x), float(y)) * 0.5 + 0.5
+			var v := 0.52 + n * 0.46
+			var c := Color(base.r * v, base.g * v, base.b * v)
+			img.set_pixel(x, y, c)
+	var tex := ImageTexture.create_from_image(img)
+	for child in get_children():
+		if not (child is MeshInstance3D):
+			continue
+		var mi := child as MeshInstance3D
+		if mi.mesh is PlaneMesh and (mi.mesh as PlaneMesh).size.x >= 1000.0:
+			var mat := StandardMaterial3D.new()
+			mat.albedo_texture = tex
+			var dirt: Color = (d.get("road", Color(0.2, 0.18, 0.17)) * 1.7).lerp(Color(0.34, 0.30, 0.26), 0.6)
+			mat.albedo_color = dirt.darkened(0.30)
+			mat.uv1_scale = Vector3(340.0, 340.0, 1.0)
+			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			mat.roughness = 1.0
+			mi.material_override = mat
+
+
+# ------------------------------------------------------------ windows
+## The travelling blocks were featureless slabs, which reads as untextured
+## geometry rather than a skyline. A generated window grid costs one image and
+## turns every one of them into a building.
+var _window_tex: ImageTexture = null
+
+
+func _make_window_texture() -> ImageTexture:
+	if _window_tex != null:
+		return _window_tex
+	var size := 128
+	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5150
+	var cols := 8
+	var rows := 12
+	var cw := size / cols
+	var ch := size / rows
+	for y in size:
+		for x in size:
+			var in_window := (x % cw) < int(cw * 0.62) and (y % ch) < int(ch * 0.5)
+			if not in_window:
+				# facade: mid grey, slightly noisier toward the bottom
+				var f := 0.62 + rng.randf() * 0.05
+				img.set_pixel(x, y, Color(f, f, f * 1.01))
+			else:
+				# most windows dark, a scattering lit warm
+				if rng.randf() < 0.22:
+					img.set_pixel(x, y, Color(1.0, 0.86, 0.55))
+				else:
+					img.set_pixel(x, y, Color(0.22, 0.24, 0.30))
+	_window_tex = ImageTexture.create_from_image(img)
+	return _window_tex
+
+
+func _apply_windows(mi: MultiMeshInstance3D) -> void:
+	if mi == null or mi.multimesh == null:
+		return
+	var mesh := mi.multimesh.mesh
+	if mesh == null:
+		return
+	for i in mesh.get_surface_count():
+		var src: Variant = mesh.surface_get_material(i)
+		if not (src is StandardMaterial3D):
+			continue
+		var mat: StandardMaterial3D = (src as StandardMaterial3D).duplicate()
+		mat.albedo_texture = _make_window_texture()
+		# BoxMesh's uvs are 0..1 per face; scale so a block gets a plausible
+		# number of storeys instead of one giant window
+		mat.uv1_scale = Vector3(5.0, 11.0, 1.0)
+		mat.vertex_color_use_as_albedo = true
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		mesh.surface_set_material(i, mat)
+
+
+# ------------------------------------------------------------ horizon
+## A flat ground plane meeting the sky in a straight line is the clearest
+## "unfinished" tell in a wide shot. A single low-poly ridge ring at distance
+## sits in the haze and gives every horizon a shape.
+var _horizon_root: Node3D = null
+
+
+func build_horizon_ring() -> void:
+	if _horizon_root != null and is_instance_valid(_horizon_root):
+		_horizon_root.queue_free()
+	_horizon_root = Node3D.new()
+	_horizon_root.name = "Horizon"
+	add_child(_horizon_root)
+	var d := current_district()
+	# the ridge is almost the colour of the haze, only a shade darker, so it
+	# reads as distance rather than as a wall
+	var haz: Color = (d["horizon"] as Color).lerp(d["sky"] as Color, 0.42)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 72
+	var radius := 620.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31_337
+	var heights: Array = []
+	for i in segs + 1:
+		heights.append(rng.randf_range(12.0, 76.0))
+	# a second, closer and taller ridge behind the first gives the skyline depth
+	for layer in 2:
+		var r: float = radius * (1.0 + float(layer) * 0.42)
+		var lift: float = float(layer) * 22.0
+		var shade: float = 0.10 + float(layer) * 0.10
+		for i in segs:
+			var a0 := TAU * float(i) / float(segs)
+			var a1 := TAU * float(i + 1) / float(segs)
+			var h0: float = float(heights[i]) * (1.0 + float(layer) * 0.6) + lift
+			var h1: float = float(heights[i + 1]) * (1.0 + float(layer) * 0.6) + lift
+			var p0 := Vector3(cos(a0), 0.0, sin(a0)) * r
+			var p1 := Vector3(cos(a1), 0.0, sin(a1)) * r
+			# lean the ridge tops inward so the silhouette is not a cylinder
+			var t0 := p0 * 0.968
+			var t1 := p1 * 0.968
+			st.set_color(haz.darkened(shade))
+			st.add_vertex(Vector3(p0.x, -30.0, p0.z))
+			st.add_vertex(Vector3(p1.x, -30.0, p1.z))
+			st.add_vertex(Vector3(t1.x, h1, t1.z))
+			st.set_color(haz.darkened(shade))
+			st.add_vertex(Vector3(p0.x, -30.0, p0.z))
+			st.add_vertex(Vector3(t1.x, h1, t1.z))
+			st.add_vertex(Vector3(t0.x, h0, t0.z))
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_horizon_root.add_child(mi)
+
+
+# ------------------------------------------------------------ night pass
+## Night districts were crushing to near-black: the sun drops to 0.5 energy,
+## there is no ambient fill and nothing on the road emits. NFS keeps the hero
+## car readable at night with a key light on the car and lit windows in the
+## skyline, so this does the same two things.
+var _night_key: OmniLight3D = null
+var _head_l: SpotLight3D = null
+var _head_r: SpotLight3D = null
+
+
+func is_night() -> bool:
+	return float(current_district().get("sun_energy", 1.5)) < 0.90
+
+
+func apply_night_pass() -> void:
+	var night := is_night()
+	for child in get_children():
+		if not (child is WorldEnvironment):
+			continue
+		var we := child as WorldEnvironment
+		if we.environment == null:
+			continue
+		var env := we.environment
+		if night:
+			# a cold ambient fill so surfaces exist at all, still far below day
+			env.ambient_light_color = (current_district()["ambient"] as Color).lerp(Color(0.42, 0.50, 0.78), 0.5)
+			env.ambient_light_energy = 2.15
+			env.background_color = (current_district()["sky"] as Color) * 1.9
+		else:
+			env.ambient_light_energy = 1.05
+	_lit_windows(night)
+	_car_lights(night)
+
+
+## At night the window grid becomes emissive, which is what turns a block of
+## dark boxes into a skyline.
+func _lit_windows(night: bool) -> void:
+	if _travel_root == null or not is_instance_valid(_travel_root):
+		return
+	for mi in _travel_root.get_children():
+		if not (mi is MultiMeshInstance3D):
+			continue
+		var mm := (mi as MultiMeshInstance3D).multimesh
+		if mm == null or mm.mesh == null:
+			continue
+		for s in mm.mesh.get_surface_count():
+			var mat: Variant = mm.mesh.surface_get_material(s)
+			if not (mat is StandardMaterial3D):
+				continue
+			var std := (mat as StandardMaterial3D)
+			if night:
+				std.emission_enabled = true
+				std.emission_texture = _make_window_texture()
+				std.emission = Color(1.0, 0.82, 0.52)
+				std.emission_energy_multiplier = 1.35
+				std.albedo_color = Color(0.32, 0.34, 0.42)
+			else:
+				std.emission_enabled = false
+				std.albedo_color = Color(1, 1, 1)
+
+
+## A soft key light riding above the player car, plus headlights that actually
+## throw down the road. Rebuilt whenever build_cars() makes a new hero.
+func _car_lights(night: bool) -> void:
+	if player == null or player.node == null or not is_instance_valid(player.node):
+		return
+	var root: Node3D = player.node
+	if not night:
+		_brighten_car_materials(root, false)
+		for n in root.get_children():
+			if n is Light3D:
+				n.queue_free()
+		return
+	_brighten_car_materials(root, true)
+	if root.get_node_or_null("NightKey") != null:
+		return
+	var key := OmniLight3D.new()
+	key.name = "NightKey"
+	key.light_color = Color(0.72, 0.82, 1.0)
+	key.light_energy = 2.4
+	key.omni_range = 16.0
+	key.omni_attenuation = 1.4
+	key.position = Vector3(0.0, 4.2, 1.2)
+	key.shadow_enabled = false
+	root.add_child(key)
+	for side: float in [-0.62, 0.62]:
+		var sp := SpotLight3D.new()
+		sp.light_color = Color(1.0, 0.96, 0.86)
+		sp.light_energy = 3.6
+		sp.spot_range = 46.0
+		sp.spot_angle = 34.0
+		sp.spot_angle_attenuation = 0.75
+		sp.shadow_enabled = false
+		sp.position = Vector3(side, 0.72, 2.0)
+		sp.rotation_degrees = Vector3(-7.0, 0.0, 0.0)
+		root.add_child(sp)
+
+
+## Body panels are authored metallic so sunlight glints off them. At night
+## there is no sky for a metal surface to reflect, so the hero car turned into
+## a silhouette -- which is the exact thing NFS never does. Give the panels a
+## little self-emission and less metal after dark, and undo it by day.
+func _brighten_car_materials(root: Node3D, night: bool) -> void:
+	var model := root.get_node_or_null("Model")
+	if model == null:
+		return
+	for mi in (model as Node3D).find_children("*", "MeshInstance3D", true, false):
+		var mesh_inst := mi as MeshInstance3D
+		if mesh_inst.mesh == null:
+			continue
+		for i in mesh_inst.mesh.get_surface_count():
+			var mat: Variant = mesh_inst.get_surface_override_material(i)
+			if not (mat is StandardMaterial3D):
+				mat = mesh_inst.mesh.surface_get_material(i)
+			if not (mat is StandardMaterial3D):
+				continue
+			var std := mat as StandardMaterial3D
+			if std.resource_name.to_lower().contains("roda"):
+				continue
+			if night:
+				if not std.has_meta("day_albedo"):
+					std.set_meta("day_albedo", std.albedo_color)
+					std.set_meta("day_metal", std.metallic)
+				std.metallic = minf(std.metallic, 0.22)
+				std.roughness = maxf(std.roughness, 0.42)
+				std.emission_enabled = true
+				std.emission_texture = std.albedo_texture
+				std.emission = (std.albedo_color as Color).lightened(0.30)
+				std.emission_energy_multiplier = 0.55
+			elif std.has_meta("day_albedo"):
+				std.albedo_color = std.get_meta("day_albedo")
+				std.metallic = float(std.get_meta("day_metal"))
+				std.emission_texture = null
+				std.emission_energy_multiplier = 0.0
+
+
+## The ridge has to travel with the camera. It is centred on the origin, and
+## the Expressway circuit is wider than the ring, so the car drives outside it
+## and the ridge shows up as walls slicing across the frame edges.
+func update_horizon() -> void:
+	if _horizon_root == null or not is_instance_valid(_horizon_root):
+		return
+	if cam == null:
+		return
+	_horizon_root.position = Vector3(cam.global_position.x, 0.0, cam.global_position.z)

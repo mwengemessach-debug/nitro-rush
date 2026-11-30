@@ -32,17 +32,17 @@ func _make_road_strip_texture() -> ImageTexture:
 	for y in h:
 		for x in w:
 			var n := road_noise.get_noise_2d(float(x), float(y)) * 0.5 + 0.5
-			var v := 0.30 + n * 0.16
+			var v := 0.50 + n * 0.22
 			var c := Color(v, v, v * 1.02)
 			# centre dashes: 3 m of paint, 3 m of gap along the 12 m tile
 			var across := absf(float(x) / float(w) - 0.5)
 			if across < 0.010:
 				var seg := int(float(y) / float(h) * 4.0) % 2
 				if seg == 0:
-					c = Color(0.92, 0.92, 0.88)
+					c = Color(0.98, 0.98, 0.94)
 			# solid edge lines just inside the barriers
 			if across > 0.472 and across < 0.492:
-				c = Color(0.88, 0.88, 0.84)
+				c = Color(0.96, 0.96, 0.92)
 			img.set_pixel(x, y, c)
 	return ImageTexture.create_from_image(img)
 
@@ -97,6 +97,12 @@ func apply_road_texture() -> void:
 	var wet: float = clampf(1.0 - sun_e, 0.0, 1.0)
 	mat.roughness = lerpf(0.86, 0.34, wet)
 	mat.metallic = lerpf(0.0, 0.45, wet)
+	# A faint district tint, never a multiply: the texture already carries the
+	# asphalt value and the lane paint, and tinting it dark erases the paint.
+	# The tint is applied toward the district colour from white so the paint
+	# stays bright.
+	var road_tint: Color = d.get("road", Color(0.2, 0.18, 0.17)).lightened(0.55)
+	mat.albedo_color = Color(1, 1, 1).lerp(road_tint, 0.30)
 	mat.metallic_specular = lerpf(0.35, 0.85, wet)
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	st.set_material(mat)
@@ -121,16 +127,17 @@ func draw_speed_lines(c: Control) -> void:
 		return
 	var vp: Vector2 = c.get_viewport_rect().size
 	var centre := vp * 0.5
-	var count := int(26.0 * fast) + 6
+	var count := int(18.0 * fast) + 5
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 991
 	for i in count:
 		var ang := rng.randf_range(0.0, TAU)
-		var inner := rng.randf_range(0.46, 0.66) * vp.y
-		var length := rng.randf_range(0.04, 0.13) * vp.y * (0.6 + fast)
+		# start well out toward the corner and run off the edge of the frame
+		var inner := rng.randf_range(0.80, 1.02) * vp.y
+		var length := rng.randf_range(0.10, 0.22) * vp.y * (0.6 + fast)
 		var dir := Vector2(cos(ang), sin(ang))
 		var a := inner / vp.y
-		var alpha := clampf((a - 0.46) * 1.6, 0.0, 1.0) * 0.34 * fast
+		var alpha := clampf((a - 0.78) * 2.2, 0.0, 1.0) * 0.30 * fast
 		var col := Color(0.80, 0.92, 1.0, alpha)
 		if boosting:
 			col = Color(0.60, 0.84, 1.0, alpha * 1.5)
@@ -221,9 +228,14 @@ func draw_drift_chain(c: Control) -> void:
 	if drift_chain >= 4:
 		col = Color(1.0, 0.82, 0.25)
 	var pop := 1.0 + _chain_pop * 0.5
-	c.draw_string(ThemeDB.fallback_font,
-		Vector2(vp.x * 0.5 - 150.0 * s, vp.y * 0.345), txt,
-		HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s, int(26.0 * s * pop), col)
+	var pos := Vector2(vp.x * 0.5 - 150.0 * s, vp.y * 0.408)
+	var fs := int(24.0 * s * pop)
+	# outlined, because a gold readout over a gold sunset is invisible
+	for off: Vector2 in [Vector2(-2, 0), Vector2(2, 0), Vector2(0, -2), Vector2(0, 2)]:
+		c.draw_string(ThemeDB.fallback_font, pos + off, txt,
+			HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s, fs, Color(0.02, 0.02, 0.04, 0.75))
+	c.draw_string(ThemeDB.fallback_font, pos, txt,
+		HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s, fs, col)
 
 
 # ------------------------------------------------------------ nitro pickups

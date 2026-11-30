@@ -52,6 +52,7 @@ func apply_district() -> void:
 
 	# --- world dressing: real Ugandan street clutter
 	upgrade_sky()
+	grade_district()
 	repaint_ground()
 	if track_pts.size() > 10:
 		dress_city()
@@ -66,6 +67,11 @@ func _restyle_road(d: Dictionary) -> void:
 	for mi in find_children("*", "MeshInstance3D", true, false):
 		var m := mi as MeshInstance3D
 		if m.mesh == null or not (m.mesh is ArrayMesh):
+			continue
+		# apply_road_texture() already painted this surface and set its
+		# wet/dry roughness. Tinting it here multiplied the albedo down to
+		# almost nothing and erased the lane markings with it.
+		if m.has_meta("painted"):
 			continue
 		var mat := m.get_active_material(0)
 		if not (mat is StandardMaterial3D):

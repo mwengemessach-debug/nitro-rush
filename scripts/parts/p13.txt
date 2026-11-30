@@ -25,6 +25,8 @@ func _process(delta: float) -> void:
 		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, true)
+		update_start_lights(delta)
+		update_crowd(delta)
 	elif state == GState.RACE:
 		race_time += delta
 		for c in cars:
@@ -35,11 +37,17 @@ func _process(delta: float) -> void:
 		resolve_contacts(delta)
 		update_drift_chain(player, delta)
 		update_pickups(delta)
+		update_drivetrain(player, delta)
 		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)
 		check_finish_order()
 		step_puffs(delta)
+		step_skid(delta)
+		update_start_lights(delta)
+		update_travel_city(delta)
+		update_crowd(delta)
+		update_horizon()
 	elif state == GState.FINISH:
 		state_t += delta
 		for c in cars:
@@ -50,6 +58,10 @@ func _process(delta: float) -> void:
 			update_visuals(c)
 		follow_camera(delta, false)
 		step_puffs(delta)
+		step_skid(delta)
+		update_travel_city(delta)
+		update_crowd(delta)
+		update_horizon()
 	if flash_t > 0.0:
 		flash_t -= delta
 		flash_lbl.modulate.a = clamp(flash_t, 0.0, 1.0)

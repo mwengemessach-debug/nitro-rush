@@ -7,6 +7,8 @@ var shots := [90, 150, 260, 340, 430, 520]
 var out_dir := "/tmp/shots"
 var _raced := false
 var chapter := 0
+var noshadow := false
+var hide: Array = []
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -15,11 +17,28 @@ func _ready() -> void:
 			out_dir = s.split("=")[1]
 		if s.begins_with("--chapter="):
 			chapter = int(s.split("=")[1])
+		if s.begins_with("--frames="):
+			var want: Array = []
+			for part in s.split("=")[1].split(","):
+				want.append(int(part))
+			shots = want
+		if s == "--noshadow":
+			noshadow = true
+		if s.begins_with("--hide="):
+			hide = s.split("=")[1].split(",")
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	main = load("res://scenes/main.tscn").instantiate()
 	main.set("cloud_enabled", false)
 	add_child(main)
 	main.set("chapter_index", chapter)
+	for h in hide:
+		for c in main.get_children():
+			if c.name == h:
+				(c as Node3D).visible = false
+	if noshadow:
+		for c in main.get_children():
+			if c is DirectionalLight3D:
+				c.shadow_enabled = false
 
 func _process(_d: float) -> void:
 	f += 1

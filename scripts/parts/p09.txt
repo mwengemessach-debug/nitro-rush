@@ -48,6 +48,7 @@ func hud_paint(c: Control) -> void:
 	draw_story_banner(c, get_process_delta_time())
 	draw_dialogue(c)
 	if state == GState.RACE or state == GState.COUNTDOWN or state == GState.FINISH:
+		draw_lens_wisps(c)
 		draw_speed_lines(c)
 		draw_minimap(c)
 		if state == GState.RACE:
