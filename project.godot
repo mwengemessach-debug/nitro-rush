@@ -21,4 +21,4 @@ window/stretch/aspect="expand"
 [rendering]
 
 renderer/rendering_method="mobile"
-environment/defaults/default_clear_color=Color(0.02, 0.02, 0.06, 1)
+environment/defaults/default_clear_color=Color(0.06, 0.07, 0.13, 1)
