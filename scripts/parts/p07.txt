@@ -4,9 +4,9 @@
 # ============================================================
 func build_audio() -> void:
 	var sr := 22050
-	var n := sr * 2
+	var n := sr * 2          # samples per channel
 	var bytes := PackedByteArray()
-	bytes.resize(n * 2)
+	bytes.resize(n * 4)      # 16-bit * stereo: four bytes per sample pair
 	for i in n:
 		var t := float(i) / sr
 		var ph := fmod(t * 65.0, 1.0)

@@ -3,6 +3,7 @@
 *.import
 export_presets.cfg
 builds/
+build/
 # generated at build time by ci/build.sh
 scripts/main.gd
 ci/debug.keystore

@@ -13,6 +13,7 @@
 	add_child(hint_lbl)
 	count_lbl = make_label("", 120, Color(1, 1, 1))
 	count_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	count_lbl.visible = false
 	add_child(count_lbl)
 	flash_lbl = make_label("", 34, Color(0.4, 1.0, 1.0))

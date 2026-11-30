@@ -1,7 +1,7 @@
 
 	var n2 := int(sr * 1.2)
 	var b2 := PackedByteArray()
-	b2.resize(n2 * 2)
+	b2.resize(n2 * 4)        # 16-bit stereo: four bytes per sample pair
 	var lp := 0.0
 	for i in n2:
 		var t := float(i) / sr

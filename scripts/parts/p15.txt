@@ -45,15 +45,20 @@ var fleet_ready := false
 
 func load_fleet() -> void:
 	_load_meta()
-	# count what actually exists so a missing file never breaks a race
-	var dir := DirAccess.open(CAR_DIR)
-	var available := 0
-	if dir != null:
-		for f in dir.get_files():
-			if f.ends_with(".glb") or f.ends_with(".gltf"):
-				available += 1
-	fleet_ready = available > 0
-	print("[Fleet] %d car models available, %d grid slots" % [available, GRID.size()])
+	# Counting .glb files via DirAccess worked on desktop but reported zero on
+	# the web export, where the pack holds imported scenes and the source .glb
+	# files are not listed -- the whole fleet fell back to grey boxes. The GLBs
+	# are gated on ResourceLoader.exists() at load time anyway, so probe the
+	# first model instead of the directory.
+	fleet_ready = false
+	for probe: Dictionary in HERO_GRID + GRID:
+		if _load_model(str(probe["model"])) != null:
+			fleet_ready = true
+			break
+	if not fleet_ready and FileAccess.file_exists(CAR_META_PATH):
+		# assets are packed but under a nested name; let the loader decide
+		fleet_ready = true
+	print("[Fleet] models loadable=%s, %d grid slots" % [fleet_ready, GRID.size()])
 
 
 func _load_meta() -> void:

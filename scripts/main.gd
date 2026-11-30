@@ -547,9 +547,9 @@ func point_at_distance(d: float) -> Vector3:
 # ============================================================
 func build_audio() -> void:
 	var sr := 22050
-	var n := sr * 2
+	var n := sr * 2          # samples per channel
 	var bytes := PackedByteArray()
-	bytes.resize(n * 2)
+	bytes.resize(n * 4)      # 16-bit * stereo: four bytes per sample pair
 	for i in n:
 		var t := float(i) / sr
 		var ph := fmod(t * 65.0, 1.0)
@@ -569,7 +569,7 @@ func build_audio() -> void:
 
 	var n2 := int(sr * 1.2)
 	var b2 := PackedByteArray()
-	b2.resize(n2 * 2)
+	b2.resize(n2 * 4)        # 16-bit stereo: four bytes per sample pair
 	var lp := 0.0
 	for i in n2:
 		var t := float(i) / sr
@@ -626,6 +626,7 @@ func build_hud() -> void:
 	add_child(hint_lbl)
 	count_lbl = make_label("", 120, Color(1, 1, 1))
 	count_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	count_lbl.visible = false
 	add_child(count_lbl)
 	flash_lbl = make_label("", 34, Color(0.4, 1.0, 1.0))
@@ -1337,15 +1338,20 @@ var fleet_ready := false
 
 func load_fleet() -> void:
 	_load_meta()
-	# count what actually exists so a missing file never breaks a race
-	var dir := DirAccess.open(CAR_DIR)
-	var available := 0
-	if dir != null:
-		for f in dir.get_files():
-			if f.ends_with(".glb") or f.ends_with(".gltf"):
-				available += 1
-	fleet_ready = available > 0
-	print("[Fleet] %d car models available, %d grid slots" % [available, GRID.size()])
+	# Counting .glb files via DirAccess worked on desktop but reported zero on
+	# the web export, where the pack holds imported scenes and the source .glb
+	# files are not listed -- the whole fleet fell back to grey boxes. The GLBs
+	# are gated on ResourceLoader.exists() at load time anyway, so probe the
+	# first model instead of the directory.
+	fleet_ready = false
+	for probe: Dictionary in HERO_GRID + GRID:
+		if _load_model(str(probe["model"])) != null:
+			fleet_ready = true
+			break
+	if not fleet_ready and FileAccess.file_exists(CAR_META_PATH):
+		# assets are packed but under a nested name; let the loader decide
+		fleet_ready = true
+	print("[Fleet] models loadable=%s, %d grid slots" % [fleet_ready, GRID.size()])
 
 
 func _load_meta() -> void:
@@ -3734,11 +3740,13 @@ func build_start_lights(root: Node3D) -> void:
 		return
 	var p: Vector3 = track_pts[0]
 	var r: Vector3 = right_of(0)
-	var mesh := SphereMesh.new()
-	mesh.radius = 0.34
-	mesh.height = 0.68
 	for k in 5:
 		var mi := MeshInstance3D.new()
+		# one mesh per lamp: a single shared SphereMesh meant every lamp got the
+		# same material and they could never light one at a time
+		var mesh := SphereMesh.new()
+		mesh.radius = 0.34
+		mesh.height = 0.68
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color(0.12, 0.05, 0.05)
 		mat.emission_enabled = true
