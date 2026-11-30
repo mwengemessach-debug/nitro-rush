@@ -1,0 +1,183 @@
+
+func step_ai(c: CarState, delta: float) -> void:
+	var gap: float = player.prog - c.prog
+	var bias := clamp(gap / 60.0, -0.12, 0.18)
+	var target: float = c.ai_speed * (1.0 + bias)
+	c.speed = move_toward(c.speed, target, 18.0 * delta)
+	var look_d: float = clamp(c.speed * 0.55, 8.0, 60.0)
+	var pt := point_at_distance(c.prog + look_d)
+	var idx := index_at_distance(c.prog + look_d)
+	pt += right_of(idx) * c.ai_offset
+	var want := atan2(pt.x - c.pos.x, pt.z - c.pos.z)
+	var diff := angle_diff(want, c.heading)
+	c.heading += clamp(diff, -2.2 * delta, 2.2 * delta)
+	advance(c, delta, false)
+
+func advance(c: CarState, delta: float, boosting: bool) -> void:
+	var dir := Vector3(sin(c.heading), 0.0, cos(c.heading))
+	c.pos += dir * c.speed * delta
+	var idx := index_at_distance(c.prog + c.speed * delta)
+	var cl := point_at_distance(c.prog + c.speed * delta)
+	var r := Vector3(-track_tan[idx].z, 0.0, track_tan[idx].x)
+	var lat := (c.pos - cl).dot(r)
+	if absf(lat) > ROAD_HALF - 1.2:
+		c.pos = cl + r * signf(lat) * (ROAD_HALF - 1.2)
+		if c.is_player and c.speed > 25.0:
+				shake = max(shake, 0.3)
+	c.seg = idx
+	c.prev_prog = c.prog
+	c.prog = fposmod(c.prog + c.speed * delta, track_len)
+	if c.prev_prog > track_len * 0.75 and c.prog < track_len * 0.25:
+		on_lap(c)
+	if boosting and c.is_player:
+		c.smoke_t -= delta
+		if c.smoke_t <= 0.0:
+			c.smoke_t = 0.05
+			spawn_puff(c.pos)
+
+func on_lap(c: CarState) -> void:
+	c.lap += 1
+	if c.lap >= TOTAL_LAPS and not c.finished:
+		c.finished = true
+		c.total_time = race_time
+		if c.is_player:
+			finish_player()
+	elif c.is_player and not c.finished:
+		var lt := race_time - c.lap_start
+		if c.best_lap < 0.0 or lt < c.best_lap:
+			c.best_lap = lt
+		c.lap_start = race_time
+		flash("LAP %d / %d" % [c.lap + 1, TOTAL_LAPS], 1.0)
+
+func check_finish_order() -> void:
+	var order := cars.duplicate()
+	order.sort_custom(func(a, b):
+		if a.lap != b.lap:
+			return a.lap > b.lap
+		return a.prog > b.prog)
+	for i in order.size():
+		if order[i].is_player:
+			finish_rank = i + 1
+			break
+
+func finish_player() -> void:
+	state = GState.FINISH
+	state_t = 0.0
+	var names := ["1st", "2nd", "3rd", "4th", "5th"]
+	var txt := "%s PLACE!" % names[clamp(finish_rank - 1, 0, 4)]
+	if player.best_lap >= 0.0:
+		txt += "\nBest lap: %.2fs" % player.best_lap
+	txt += "\nTotal: %.2fs" % player.total_time
+	txt += "\n\nPress SPACE or tap to race again"
+	result_lbl.text = txt
+	result_lbl.visible = true
+	count_lbl.visible = false
+
+# ============================================================
+#  Camera
+# ============================================================
+func orbit_camera_menu(delta: float) -> void:
+	var a := menu_t * 0.15
+	var c0 := track_pts[0]
+	cam.position = Vector3(c0.x + cos(a) * 70.0, 34.0, c0.z + sin(a) * 70.0)
+	cam.look_at(c0, Vector3.UP)
+
+func follow_camera(delta: float, fixed: bool) -> void:
+	if player == null:
+		return
+	var target_fov := 68.0 + clamp(player.speed / MAX_SPEED, 0.0, 1.5) * 10.0
+	if nitro_held() and player.nitro > 0.0:
+		target_fov += 12.0
+	cam.fov = lerpf(cam.fov, target_fov, delta * 5.0)
+	var back := 12.0 if fixed else 9.5
+	var dir := Vector3(sin(player.heading), 0.0, cos(player.heading))
+	var want := player.pos + dir * -back + Vector3(0, 4.2, 0)
+	cam.position = cam.position.lerp(want, clamp(delta * 8.0, 0.0, 1.0))
+	var look := player.pos + dir * 8.0 + Vector3(0, 1.5, 0)
+	if shake > 0.01:
+		look += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * shake * 0.8
+		cam.position += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * shake * 0.4
+	cam.look_at(look, Vector3.UP)
+
+# ============================================================
+#  Per-car visuals + smoke puffs
+# ============================================================
+func update_visuals(c: CarState) -> void:
+	if c.node == null or not is_instance_valid(c.node):
+		return
+	c.node.position = c.pos
+	c.node.rotation.y = c.heading
+	var steer_vis := 0.0
+	if c.is_player and state == GState.RACE:
+		steer_vis = steer_input()
+	for ch in c.node.get_children():
+		if ch is MeshInstance3D and ch.has_meta("front"):
+			ch.rotation.y = lerpf(ch.rotation.y, steer_vis * 0.45, 0.3)
+
+func update_all_visuals() -> void:
+	for c in cars:
+		update_visuals(c)
+
+func spawn_puff(pos: Vector3) -> void:
+	var m := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.35
+	sm.height = 0.7
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.4, 0.7, 1.0, 0.5)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.emission_enabled = true
+	mat.emission = Color(0.2, 0.5, 1.0)
+	sm.material = mat
+	m.mesh = sm
+	m.position = pos + Vector3(0, 0.5, 0)
+	add_child(m)
+	puffs.append({ "node": m, "life": 0.5 })
+
+func step_puffs(delta: float) -> void:
+	var dead := []
+	for p in puffs:
+		p["life"] -= delta
+		var n: MeshInstance3D = p["node"]
+		if p["life"] <= 0.0 or not is_instance_valid(n):
+			n.queue_free()
+			dead.append(p)
+		else:
+			var k := 1.0 - p["life"] / 0.5
+			n.scale = Vector3.ONE * (1.0 + k * 2.0)
+			var mat: StandardMaterial3D = n.get_active_material(0)
+			if mat != null:
+					mat.albedo_color.a = clamp(p["life"] / 0.5, 0.0, 1.0) * 0.5
+	for p in dead:
+		puffs.erase(p)
+
+# ============================================================
+#  HUD text
+# ============================================================
+func update_hud() -> void:
+	if player == null:
+		return
+	speed_lbl.text = "%d km/h" % int(round(player.speed * 3.6))
+	if state == GState.RACE or state == GState.COUNTDOWN:
+		lap_lbl.text = "LAP %d / %d" % [clamp(player.lap + 1, 1, TOTAL_LAPS), TOTAL_LAPS]
+		pos_lbl.text = "%s of %d" % [ordinal(finish_rank), cars.size()]
+		var t: float = race_time - player.lap_start
+		if state == GState.COUNTDOWN:
+			t = 0.0
+		time_lbl.text = "%.1f s" % maxf(t, 0.0)
+	else:
+		lap_lbl.text = ""
+		pos_lbl.text = ""
+		time_lbl.text = ""
+
+func ordinal(n: int) -> String:
+	match n % 10:
+		1:
+			return "%dst" % n
+		2:
+			return "%dnd" % n
+		3:
+			return "%drd" % n
+		_:
+			return "%dth" % n
