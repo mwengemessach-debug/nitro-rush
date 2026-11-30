@@ -37,7 +37,7 @@ func apply_district() -> void:
 				env.glow_bloom = 0.08
 				env.fog_enabled = true
 				env.fog_light_color = d["horizon"]
-				env.fog_density = 0.0011
+				env.fog_density = 0.0018
 		elif child is DirectionalLight3D:
 			var sun := child as DirectionalLight3D
 			sun.light_color = d["sun"]
@@ -48,6 +48,7 @@ func apply_district() -> void:
 	# --- road surface colour (the neon strips stay; they read as Ugandan
 	#     market lanterns at night and as painted kerbs by day)
 	_restyle_road(d)
+	build_barriers()
 
 	# --- world dressing: real Ugandan street clutter
 	upgrade_sky()
@@ -242,6 +243,12 @@ func draw_chapter_result(c: Control, won: bool) -> void:
 
 # ---------------------------------------------------------------- flow
 func on_race_start() -> void:
+	# different chapters get genuinely different circuits
+	if _built_chapter != chapter_index:
+		_built_chapter = chapter_index
+		apply_district()
+		rebuild_world_for_chapter()
+		build_cars()
 	apply_district()
 	name_the_rivals()
 	var ch := current_chapter()
@@ -253,15 +260,40 @@ func on_race_start() -> void:
 
 func after_finish(won: bool) -> void:
 	var ch := current_chapter()
+	# ---- prize money by finishing position (p19 economy)
+	var place: int = clampi(finish_rank - 1, 0, PRIZE.size() - 1)
+	var prize: int = int(PRIZE[place])
+	add_money(prize)
+	commit_lap_best()
 	begin_dialogue(ch["outro"], func() -> void:
 		if won:
 			var chapters: Array = STORY["chapters"]
 			chapter_index = mini(chapter_index + 1, chapters.size() - 1)
-			restart()
+			save_career()
+			open_garage()
 		else:
-			restart()
+			save_career()
+			open_garage()
 	)
+
+
+## Best-lap bookkeeping has to happen before the dialogue so the garage
+## and the result card agree.
+func commit_lap_best() -> void:
+	var ch := current_chapter()
+	if player == null or player.best_lap < 0.0:
+		return
+	var best: Dictionary = career.get("best_lap", {})
+	var key: String = str(ch["id"])
+	var old: float = float(best.get(key, 1e9))
+	if player.best_lap < old:
+		best[key] = player.best_lap
+		career["best_lap"] = best
+		add_money(25000)   # lap record bonus
+		flash("NEW LAP RECORD  +%s" % format_money(25000), 1.4)
+	save_career()
 var cam_override := false
+var _built_chapter := -1
 
 # ---------------------------------------------------------------- audio
 ## Replaces the base game's oscillator with the generated engine, skid and

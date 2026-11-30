@@ -25,6 +25,19 @@ const GRID := [
 	{"model": "procela",    "name": "EKIBINA TYPE-X",  "color": Color("#862e9c")},
 ]
 
+# The car Mose actually drives. One signature machine per chapter, each a
+# low, wide model from the CC0 fleet so the player's car changes as the
+# story escalates from a brother's hatchback to a proper supercar.
+const HERO_GRID := [
+	{"model": "pavio",      "name": "BRAVO'S HATCHBACK", "color": Color("#c92a2a")},
+	{"model": "chispa",     "name": "KATWE SPRINT",      "color": Color("#e8590c")},
+	{"model": "brasa",      "name": "EXPRESSWAY SPECIAL", "color": Color("#1864ab")},
+	{"model": "redemoinho", "name": "NAMBOOLE GT",       "color": Color("#f5c542")},
+	{"model": "basalto",    "name": "NILE RUNNER",       "color": Color("#0ca678")},
+	{"model": "temporal",   "name": "ELGON CLIMBER",     "color": Color("#ae3ec9")},
+	{"model": "forja",      "name": "E K I B I N A",     "color": Color("#862e9c")},
+]
+
 var car_meta := {}
 var loaded_models := {}
 var fleet_ready := false
@@ -61,6 +74,15 @@ func _load_meta() -> void:
 # ---------------------------------------------------------------- model
 ## Entry point used by the base game: real model if we have one, box if not.
 func make_car(color: Color) -> Node3D:
+	# slot 0 is always the player, and the player gets the chapter hero car
+	if _car_slot == 0:
+		var hero_slot: int = clampi(chapter_index, 0, HERO_GRID.size() - 1)
+		_car_slot += 1
+		if fleet_ready:
+			var hero := make_hero_car(hero_slot)
+			if hero != null:
+				return hero
+		return make_box_car(color)
 	if fleet_ready:
 		var built := make_fleet_car(_car_slot, color)
 		_car_slot += 1
@@ -68,6 +90,30 @@ func make_car(color: Color) -> Node3D:
 			return built
 	_car_slot += 1
 	return make_box_car(color)
+
+
+## Builds the player's car from HERO_GRID rather than the rival rotation.
+func make_hero_car(slot: int) -> Node3D:
+	var entry: Dictionary = HERO_GRID[clampi(slot, 0, HERO_GRID.size() - 1)]
+	var model_name: String = str(entry["model"])
+	var packed := _load_model(model_name)
+	if packed == null:
+		return null
+	var root := Node3D.new()
+	var model: Node3D = packed.instantiate()
+	model.name = "Model"
+	root.add_child(model)
+	_apply_livery(model, entry["color"])
+	_hide_baked_shadow(model)
+	var meta: Dictionary = car_meta.get(model_name + ".glb", {})
+	var size: Dictionary = meta.get("size", {})
+	root.set_meta("car_name", entry["name"])
+	root.set_meta("car_length", float(size.get("l", 4.8)))
+	root.set_meta("car_width", float(size.get("w", 2.4)))
+	root.set_meta("wheels", _wheel_map(model))
+	root.set_meta("wheel_radius", _wheel_radius(model))
+	_add_flames(root)
+	return root
 
 
 ## Returns a fully built car node using a real GLB when available.
@@ -132,11 +178,19 @@ func _apply_livery(model: Node3D, tint: Color) -> void:
 				continue
 			var std := mat as StandardMaterial3D
 			var rname := std.resource_name.to_lower()
-			var is_body := rname.contains("carroceria") or rname.contains("body") or rname.contains("paint")
+			# The fleet ships body panels under several names: Carroceria is the
+			# textured shell, Pintura the flat panels, Secundaria the accent.
+			# They must all take the SAME tint or the car turns into a patchwork.
+			var is_accent := rname.contains("secundaria")
+			var is_body := (rname.contains("carroceria") or rname.contains("body")
+				or rname.contains("paint") or rname.contains("pintura")
+				or is_accent)
 			if is_body:
 				var copy: StandardMaterial3D = std.duplicate()
 				var base: Color = copy.albedo_color
-				copy.albedo_color = tint.lerp(base, 0.30)
+				# albedo multiplies the panel texture, so a flat tint keeps the
+				# baked shading while giving the whole car one colour
+				copy.albedo_color = tint.darkened(0.42) if is_accent else tint.lightened(0.04)
 				copy.metallic = 0.55
 				copy.roughness = 0.30
 				# a little gold flake so Ugandan sunlight reads on the panels
@@ -183,26 +237,32 @@ func _wheel_radius(model: Node3D) -> float:
 
 
 func _add_flames(root: Node3D) -> void:
+	# sized off the real car so a short hatchback doesn't sprout cruise-ship
+	# afterburners, and dim enough that the glow doesn't wash out the frame
+	var car_len: float = float(root.get_meta("car_length", 4.3))
+	var car_wid: float = float(root.get_meta("car_width", 1.9))
 	var flame_mat := StandardMaterial3D.new()
-	flame_mat.albedo_color = Color(0.45, 0.85, 1.0)
+	flame_mat.albedo_color = Color(0.45, 0.85, 1.0, 0.85)
 	flame_mat.emission_enabled = true
-	flame_mat.emission = Color(0.35, 0.75, 1.0)
-	flame_mat.emission_energy_multiplier = 3.2
+	flame_mat.emission = Color(0.30, 0.68, 1.0)
+	flame_mat.emission_energy_multiplier = 1.6
 	flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	for sx: float in [-0.42, 0.42]:
+	flame_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	var sx := car_wid * 0.24
+	for side: float in [-sx, sx]:
 		var fl := MeshInstance3D.new()
 		var fm := CylinderMesh.new()
-		fm.top_radius = 0.09
-		fm.bottom_radius = 0.2
-		fm.height = 1.1
+		fm.top_radius = 0.04
+		fm.bottom_radius = 0.11
+		fm.height = 0.62
 		fm.material = flame_mat
 		fl.mesh = fm
 		fl.rotation_degrees.x = 90.0
-		fl.position = Vector3(sx, 0.42, -2.35)
+		fl.position = Vector3(side, 0.5, -(car_len * 0.5 - 0.05))
 		fl.visible = false
 		fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(fl)
-		root.set_meta("flame_l" if sx < 0.0 else "flame_r", fl)
+		root.set_meta("flame_l" if side < 0.0 else "flame_r", fl)
 
 
 ## Spin + steer the GLB wheels. Called from update_visuals.

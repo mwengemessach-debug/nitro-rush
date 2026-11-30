@@ -5,30 +5,85 @@ func angle_diff(a: float, b: float) -> float:
 
 
 func step_ai(c: CarState, delta: float) -> void:
+	if c.stun > 0.0:
+		c.speed = move_toward(c.speed, MAX_SPEED * 0.3, 30.0 * delta)
+		advance(c, delta, false)
+		return
+	# ---- pace: rubber band, but gentler than before so wins feel earned
 	var gap: float = player.prog - c.prog
-	var bias: float = clampf(gap / 60.0, -0.12, 0.18)
+	var bias: float = clampf(gap / 90.0, -0.10, 0.16)
 	var target: float = c.ai_speed * (1.0 + bias)
-	c.speed = move_toward(c.speed, target, 18.0 * delta)
-	var look_d: float = clamp(c.speed * 0.55, 8.0, 60.0)
-	var pt := point_at_distance(c.prog + look_d)
-	var idx := index_at_distance(c.prog + look_d)
+	# ---- nitro: rivals burn it out of corners like a real racer
+	if c.nitro > 0.45 and absf(angle_bend(c.prog, 70.0)) < 0.30 and c.speed > target * 0.9:
+		c.nitro = maxf(0.0, c.nitro - NITRO_DRAIN * 0.8 * delta)
+		target *= 1.22
+		c.boost_look = true
+	else:
+		c.boost_look = false
+		c.nitro = minf(1.0, c.nitro + 0.05 * delta)
+	c.speed = move_toward(c.speed, target, (16.0 if c.boost_look else 20.0) * delta)
+	# ---- steering: aim down the road, on a personal line
+	var look_d: float = clamp(c.speed * 0.55, 8.0, 70.0)
+	var aim := c.prog + look_d
+	var pt := point_at_distance(aim)
+	var idx := index_at_distance(aim)
+	var want_offset := c.ai_offset
+	# ---- avoidance: swerve around whoever is in front
+	for other: CarState in cars:
+		if other == c:
+			continue
+		var ahead: float = wrapf(other.prog - c.prog, -track_len * 0.5, track_len * 0.5)
+		if ahead > 1.0 and ahead < 14.0 + c.speed * 0.25:
+			var lat_gap: float = other.pos.distance_to(point_at_distance(other.prog))
+			if absf(other.ai_offset - c.ai_offset) < 3.4 or lat_gap < 3.0:
+				var side := 1.0 if c.ai_offset >= other.ai_offset else -1.0
+				want_offset = clampf(other.ai_offset + side * 4.2, -ROAD_HALF * 0.62, ROAD_HALF * 0.62)
+				break
+	c.ai_offset = lerpf(c.ai_offset, want_offset, delta * 1.8)
 	pt += right_of(idx) * c.ai_offset
 	var want := atan2(pt.x - c.pos.x, pt.z - c.pos.z)
 	var diff: float = angle_diff(want, c.heading)
-	c.heading += clamp(diff, -2.2 * delta, 2.2 * delta)
-	advance(c, delta, false)
+	c.heading += clampf(diff, -2.4 * delta, 2.4 * delta)
+	advance(c, delta, c.boost_look)
+	if c.is_player == false:
+		c.flame_l.visible = c.boost_look
+		c.flame_r.visible = c.boost_look
+
+
+## Signed curvature of the track between now and `ahead` metres: a cheap way
+## for the AI to know a corner is coming without a full racing-line solver.
+func angle_bend(from: float, ahead: float) -> float:
+	var t0: Vector3 = track_tan[index_at_distance(from)]
+	var t1: Vector3 = track_tan[index_at_distance(from + ahead)]
+	return angle_diff(atan2(t1.x, t1.z), atan2(t0.x, t0.z))
+
 
 func advance(c: CarState, delta: float, boosting: bool) -> void:
-	var dir := Vector3(sin(c.heading), 0.0, cos(c.heading))
+	# ---- grip model: the car travels where its momentum points, and its
+	#      momentum only slowly follows where the nose points. While drifting
+	#      the nose runs ahead of the velocity, which is what a drift *is*.
+	if c.drifting:
+		c.vel_heading += angle_diff(c.heading, c.vel_heading) * clampf(2.6 * delta, 0.0, 1.0)
+	else:
+		c.vel_heading = lerp_angle(c.vel_heading, c.heading, clampf(10.0 * delta, 0.0, 1.0))
+	c.slip = absf(angle_diff(c.heading, c.vel_heading))
+	var dir := Vector3(sin(c.vel_heading), 0.0, cos(c.vel_heading))
 	c.pos += dir * c.speed * delta
+	c.into_wall = 0.0
 	var idx := index_at_distance(c.prog + c.speed * delta)
 	var cl := point_at_distance(c.prog + c.speed * delta)
 	var r := Vector3(-track_tan[idx].z, 0.0, track_tan[idx].x)
 	var lat := (c.pos - cl).dot(r)
+	c.pos.y = lerpf(c.pos.y, cl.y, clampf(12.0 * delta, 0.0, 1.0))
 	if absf(lat) > ROAD_HALF - 1.2:
 		c.pos = cl + r * signf(lat) * (ROAD_HALF - 1.2)
-		if c.is_player and c.speed > 25.0:
-				shake = max(shake, 0.3)
+		# grazing the barrier barely costs you; a square-on hit hurts
+		c.into_wall = absf(dir.dot(r))
+		wall_hit(c, delta * (0.15 + c.into_wall * 1.6))
+		if c.drifting:
+			c.drifting = false
+			c.drift_score = 0.0
+			c.drift_time = 0.0
 	c.seg = idx
 	c.prev_prog = c.prog
 	c.prog = fposmod(c.prog + c.speed * delta, track_len)
@@ -101,15 +156,19 @@ func follow_camera(delta: float, fixed: bool) -> void:
 		return
 	if player == null:
 		return
-	var target_fov: float = 68.0 + clampf(player.speed / MAX_SPEED, 0.0, 1.5) * 10.0
+	var target_fov: float = 68.0 + clampf(player.speed / MAX_SPEED, 0.0, 1.5) * 12.0
 	if nitro_held() and player.nitro > 0.0:
-		target_fov += 12.0
+		target_fov += 15.0
 	cam.fov = lerpf(cam.fov, target_fov, delta * 5.0)
-	var back := 12.0 if fixed else 9.5
-	var dir := Vector3(sin(player.heading), 0.0, cos(player.heading))
-	var want := player.pos + dir * -back + Vector3(0, 4.2, 0)
-	cam.position = cam.position.lerp(want, clamp(delta * 8.0, 0.0, 1.0))
-	var look := player.pos + dir * 8.0 + Vector3(0, 1.5, 0)
+	# closer and lower than the base game: the car fills more of the frame and
+	# the road rushes at you, which is most of what "fast" feels like
+	var back := 10.0 if fixed else 7.9
+	var lift := 3.9 if fixed else 3.05
+	var dir := Vector3(sin(player.vel_heading), 0.0, cos(player.vel_heading))
+	var want := player.pos + dir * -back + Vector3(0, lift, 0)
+	cam.position = cam.position.lerp(want, clamp(delta * 8.5, 0.0, 1.0))
+	# look down the road the car is actually travelling, not where its nose points
+	var look := player.pos + dir * 11.0 + Vector3(0, 1.35, 0)
 	if shake > 0.01:
 		look += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * shake * 0.8
 		cam.position += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * shake * 0.4
@@ -122,10 +181,21 @@ func update_visuals(c: CarState) -> void:
 	if c.node == null or not is_instance_valid(c.node):
 		return
 	c.node.position = c.pos
+	# the body points where the nose points, which during a drift is
+	# deliberately not where the car is travelling
 	c.node.rotation.y = c.heading
 	var steer_vis := 0.0
 	if c.is_player and state == GState.RACE:
 		steer_vis = steer_input()
+	if c.drifting and c.speed > 8.0:
+		# smoke off the rear tyres while sliding
+		c.smoke_t -= get_process_delta_time()
+		if c.smoke_t <= 0.0:
+			c.smoke_t = 0.05
+			var back := Vector3(sin(c.heading), 0.0, cos(c.heading)) * -1.3
+			var side := Vector3(cos(c.heading), 0.0, -sin(c.heading)) * 0.85
+			spawn_smoke(c.pos + back + side)
+			spawn_smoke(c.pos + back - side)
 	for ch in c.node.get_children():
 		if ch is MeshInstance3D and ch.has_meta("front"):
 			ch.rotation.y = lerpf(ch.rotation.y, steer_vis * 0.45, 0.3)

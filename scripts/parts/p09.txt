@@ -42,9 +42,16 @@
 	add_child(time_lbl)
 
 func hud_paint(c: Control) -> void:
+	if state == GState.GARAGE:
+		draw_garage(c)
+		return
 	draw_story_banner(c, get_process_delta_time())
 	draw_dialogue(c)
-	if state == GState.RACE or state == GState.COUNTDOWN:
+	if state == GState.RACE or state == GState.COUNTDOWN or state == GState.FINISH:
+		draw_minimap(c)
 		draw_touch_buttons(c)
 		if player != null:
 			draw_nitro_meter(c, player)
+			draw_drift_readout(c)
+			draw_boost_vignette(c)
+		draw_money_pop(c)

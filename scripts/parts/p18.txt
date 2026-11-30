@@ -63,7 +63,9 @@ func dress_city() -> void:
 			var tangent: Vector3 = track_tan[idx]
 			var side := 1.0 if randf() < 0.5 else -1.0
 			var right := Vector3(-tangent.z, 0.0, tangent.x)
-			var near: float = maxf(float(plan["near"]), ROAD_HALF + 3.0)
+			# kit pieces are scaled up to ~5x, and their ground pads reach
+			# inward several metres, so keep them clear of the racing surface
+			var near: float = maxf(float(plan["near"]), ROAD_HALF + 7.0)
 			var offset := randf_range(near, maxf(near + 1.0, float(plan["far"])))
 			var pos := base + right * offset * side
 
@@ -112,7 +114,7 @@ func upgrade_sky() -> void:
 			env.ambient_light_energy = 1.0
 			env.fog_enabled = true
 			env.fog_light_color = d["horizon"]
-			env.fog_density = 0.0009
+			env.fog_density = 0.0016
 			env.fog_sky_affect = 0.25
 
 

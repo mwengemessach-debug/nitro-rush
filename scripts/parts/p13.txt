@@ -7,6 +7,8 @@ func _process(delta: float) -> void:
 		return
 	tick_dialogue(delta)
 	tick_story_audio(delta)
+	tick_money(delta)
+	hud_check_resize()
 	if dialogue_active:
 		menu_t += delta
 		if state == GState.MENU:
@@ -15,7 +17,7 @@ func _process(delta: float) -> void:
 		painter.queue_redraw()
 		return
 	menu_t += delta
-	if state == GState.MENU:
+	if state == GState.MENU or state == GState.GARAGE:
 		orbit_camera_menu(delta)
 	elif state == GState.COUNTDOWN:
 		state_t += delta
@@ -30,6 +32,8 @@ func _process(delta: float) -> void:
 				step_player(c, delta)
 			else:
 				step_ai(c, delta)
+		resolve_contacts(delta)
+		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)
 		check_finish_order()
@@ -39,6 +43,8 @@ func _process(delta: float) -> void:
 		for c in cars:
 			if not c.finished:
 				step_ai(c, delta)
+		resolve_contacts(delta)
+		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)
 		step_puffs(delta)
@@ -76,6 +82,8 @@ func update_countdown() -> void:
 	if state_t >= go_timer:
 		state = GState.RACE
 		race_time = 0.0
+		count_lbl.visible = false
+		count_lbl.text = ""
 		for c in cars:
 			c.lap_start = 0.0
 
@@ -83,44 +91,64 @@ func step_player(p: CarState, delta: float) -> void:
 	if p.finished:
 		step_coast(p, delta)
 		return
+	if p.stun > 0.0:
+		# recovering from a takedown: no steering authority
+		p.speed = move_toward(p.speed, MAX_SPEED * 0.35, 26.0 * delta)
+		advance(p, delta, false)
+		p.flame_l.visible = false
+		p.flame_r.visible = false
+		return
 	var steer := steer_input()
 	var boosting := false
 	if nitro_held() and p.nitro > 0.0:
 		boosting = true
-		p.nitro = max(0.0, p.nitro - NITRO_DRAIN * delta)
+		if p.nitro > 0.0:
+			p.nitro = max(0.0, p.nitro - NITRO_DRAIN * nitro_drain_mul() * delta)
 		if not audio_nitro.playing:
 			audio_nitro.play()
 	var want_drift := drift_held() and absf(steer) > 0.1 and p.speed > 14.0
 	if want_drift and not p.drifting:
 		p.drifting = true
 		p.drift_time = 0.0
+		p.drift_dir = signf(steer)
+		p.drift_score = 0.0
+		play_action("res://assets/sfx/tire_skid_loop.wav", -16.0, 1.0)
 	if p.drifting:
 		if drift_held() and p.speed > 10.0:
 			p.drift_time += delta
-			p.nitro = min(1.0, p.nitro + DRIFT_FILL * delta)
+			p.nitro = min(1.0, p.nitro + DRIFT_FILL * nitro_fill_mul() * delta)
+			# score grows with speed and with how sideways the car actually is
+			p.drift_score += p.speed * clampf(p.slip * 1.6, 0.05, 1.4) * DRIFT_MULT_GAIN * delta
 		else:
 			p.drifting = false
-			if p.drift_time > 0.9:
-				p.speed = min(p.speed + 9.0, NITRO_SPEED)
-				flash("DRIFT BOOST!", 0.9)
-				shake = 0.4
+			if p.drift_time > 0.55:
+				var tier := drift_tier(p.drift_score)
+				# a committed drift is the fast line out of a corner, not a penalty
+				p.speed = min(p.speed + 7.0 + 4.0 * float(tier), nitro_speed_of())
+				bank_drift(p)
+			else:
+				p.drift_score = 0.0
 			p.drift_time = 0.0
-	var target := MAX_SPEED
+	if not p.drifting and p.drift_score > 0.0:
+		p.drift_score = maxf(0.0, p.drift_score - DRIFT_DECAY * delta)
+	var target := top_speed()
 	if boosting:
-		target = NITRO_SPEED
+		target = nitro_speed_of()
 		shake = max(shake, 0.25)
 	if brake_held():
 		p.speed = max(0.0, p.speed - 30.0 * delta)
 	else:
-		p.speed = move_toward(p.speed, target, ACCEL * delta * (1.6 if boosting else 1.0))
+		p.speed = move_toward(p.speed, target, ACCEL * accel_mul() * delta * (1.6 if boosting else 1.0))
 	if p.drifting:
-		p.speed = min(p.speed, MAX_SPEED * 0.85)
+		p.speed = min(p.speed, top_speed() * 0.96)
 	var rate := DRIFT_TURN_RATE if p.drifting else TURN_RATE
+	rate *= turn_mul()
 	rate *= clamp(p.speed / 12.0, 0.35, 1.0)
 	p.heading += steer * rate * delta
 	advance(p, delta, boosting)
 	p.flame_l.visible = boosting
 	p.flame_r.visible = boosting
+
 
 func step_coast(p: CarState, delta: float) -> void:
 	p.speed = move_toward(p.speed, MAX_SPEED * 0.5, ACCEL * delta)

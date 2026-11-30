@@ -11,11 +11,30 @@ func right_of(i: int) -> Vector3:
 	var t := track_tan[wrapi(i, 0, n_pts)]
 	return Vector3(-t.z, 0.0, t.x).normalized()
 
+## Each district has its own circuit personality: tight backstreet kinks for
+## Katwe and Owino, long sweepers on the expressway, hairpins at Sipi.
+const CIRCUITS := {
+	"katwe":      [128.0, 168.0, 132.0, 176.0, 124.0, 158.0, 140.0, 182.0, 130.0, 164.0, 136.0, 172.0],
+	"owino":      [104.0, 148.0, 112.0, 156.0, 108.0, 138.0, 118.0, 152.0, 110.0, 144.0, 114.0, 150.0],
+	"expressway": [240.0, 205.0, 268.0, 198.0, 252.0, 210.0, 275.0, 200.0, 244.0, 265.0, 208.0, 255.0],
+	"namboole":   [196.0, 200.0, 150.0, 205.0, 198.0, 148.0, 202.0, 196.0, 154.0, 204.0, 192.0, 199.0],
+	"jinja":      [215.0, 175.0, 230.0, 168.0, 222.0, 172.0, 235.0, 178.0, 226.0, 170.0, 232.0, 176.0],
+	"sipi":       [120.0, 196.0, 110.0, 188.0, 118.0, 192.0, 106.0, 200.0, 116.0, 190.0, 122.0, 194.0],
+	"nakawa":     [150.0, 172.0, 138.0, 190.0, 152.0, 128.0, 168.0, 146.0, 162.0, 132.0, 182.0, 150.0],
+}
+
 func build_track() -> void:
-	var _dw: float = float(current_district()["width"])
+	var _d := current_district()
+	var _dw: float = float(_d["width"])
 	ROAD_HALF = 10.0 * _dw
-	var radii := [150.0, 178.0, 138.0, 190.0, 152.0, 128.0, 168.0, 146.0, 162.0, 132.0, 182.0, 150.0]
+	var radii: Array = CIRCUITS.get(str(_d.get("id", "katwe")), CIRCUITS["katwe"])
 	var n := radii.size()
+	# elevation profile: two whole sine cycles so the loop closes seamlessly
+	var elev: float = float(_d.get("elevation", 0.0))
+	var lump := func(t: float) -> float:
+		if elev <= 0.01:
+			return 0.0
+		return elev * (0.62 * sin(t * TAU * 2.0) + 0.38 * sin(t * TAU * 3.0 + 1.1))
 	var ctrl: Array[Vector2] = []
 	for i in n:
 		var a := TAU * i / n
@@ -29,6 +48,10 @@ func build_track() -> void:
 		for s in steps:
 			var v := catmull(p0, p1, p2, p3, float(s) / steps)
 			track_pts.append(Vector3(v.x, 0.0, v.y))
+	# stamp the elevation on after the footprint is built, using arc position
+	var count := track_pts.size()
+	for i in count:
+		track_pts[i] = Vector3(track_pts[i].x, lump.call(float(i) / float(count)), track_pts[i].z)
 	n_pts = track_pts.size()
 	for i in n_pts:
 		var a := track_pts[wrapi(i - 1, 0, n_pts)]
@@ -60,6 +83,7 @@ func build_track() -> void:
 		st.add_vertex(b2 - rj * ROAD_HALF)
 	var road := MeshInstance3D.new()
 	road.mesh = st.commit()
+	road.name = "Road"
 	add_child(road)
 	var cyan := StandardMaterial3D.new()
 	cyan.albedo_color = Color(0.1, 1.0, 1.0)

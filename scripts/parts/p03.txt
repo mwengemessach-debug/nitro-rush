@@ -20,6 +20,7 @@ func build_strip(off_a: float, off_b: float, y: float, mat: StandardMaterial3D, 
 		st.add_vertex(b2)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
+	mi.name = "Strip"
 	add_child(mi)
 
 # ============================================================

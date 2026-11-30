@@ -16,8 +16,12 @@ var ROAD_HALF := 10.0
 const NITRO_DRAIN := 0.28
 const DRIFT_FILL := 0.32
 const SEG := 4.0
+# --- feel pass (part p19). Cars now collide, walls cost speed, drifts pay.
+const CAR_RADIUS := 2.35
+const DRIFT_DECAY := 2.6        # score bleeds away once a drift ends badly
+const DRIFT_MULT_GAIN := 4.20   # drift_score += speed * slip * this
 
-enum GState { MENU, COUNTDOWN, RACE, FINISH }
+enum GState { MENU, COUNTDOWN, RACE, FINISH, GARAGE }
 
 var state: int = GState.MENU
 var state_t := 0.0
@@ -86,6 +90,17 @@ class CarState extends RefCounted:
 	var flame_l: MeshInstance3D = null
 	var flame_r: MeshInstance3D = null
 	var smoke_t := 0.0
+	# --- feel pass: contact, drift scoring, wall feedback
+	var stun := 0.0
+	var wall_t := 0.0
+	var drift_score := 0.0
+	var drift_dir := 0.0
+	var drift_best := 0.0
+	var boost_look := false
+	# direction of travel, which lags behind heading while drifting
+	var vel_heading := 0.0
+	var slip := 0.0
+	var into_wall := 0.0
 
 class HUDPainter extends Control:
 	var paint_cb: Callable = Callable()
@@ -96,6 +111,8 @@ class HUDPainter extends Control:
 func _ready() -> void:
 	randomize()
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# career first: chapter_index decides which hero car gets built below
+	load_career()
 	build_world()
 	build_track()
 	build_city()
@@ -106,7 +123,7 @@ func _ready() -> void:
 	build_hud()
 	build_story_audio()
 	apply_district()
-	chapter_index = 0
+	layout_hud(get_viewport().get_visible_rect().size)
 
 func build_world() -> void:
 	var env := Environment.new()
@@ -128,7 +145,7 @@ func build_world() -> void:
 	add_child(sun)
 	var ground := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(1200.0, 1200.0)
+	pm.size = Vector2(5000.0, 5000.0)
 	var gm := StandardMaterial3D.new()
 	gm.albedo_color = Color(0.03, 0.035, 0.06)
 	pm.material = gm
@@ -151,11 +168,30 @@ func right_of(i: int) -> Vector3:
 	var t := track_tan[wrapi(i, 0, n_pts)]
 	return Vector3(-t.z, 0.0, t.x).normalized()
 
+## Each district has its own circuit personality: tight backstreet kinks for
+## Katwe and Owino, long sweepers on the expressway, hairpins at Sipi.
+const CIRCUITS := {
+	"katwe":      [128.0, 168.0, 132.0, 176.0, 124.0, 158.0, 140.0, 182.0, 130.0, 164.0, 136.0, 172.0],
+	"owino":      [104.0, 148.0, 112.0, 156.0, 108.0, 138.0, 118.0, 152.0, 110.0, 144.0, 114.0, 150.0],
+	"expressway": [240.0, 205.0, 268.0, 198.0, 252.0, 210.0, 275.0, 200.0, 244.0, 265.0, 208.0, 255.0],
+	"namboole":   [196.0, 200.0, 150.0, 205.0, 198.0, 148.0, 202.0, 196.0, 154.0, 204.0, 192.0, 199.0],
+	"jinja":      [215.0, 175.0, 230.0, 168.0, 222.0, 172.0, 235.0, 178.0, 226.0, 170.0, 232.0, 176.0],
+	"sipi":       [120.0, 196.0, 110.0, 188.0, 118.0, 192.0, 106.0, 200.0, 116.0, 190.0, 122.0, 194.0],
+	"nakawa":     [150.0, 172.0, 138.0, 190.0, 152.0, 128.0, 168.0, 146.0, 162.0, 132.0, 182.0, 150.0],
+}
+
 func build_track() -> void:
-	var _dw: float = float(current_district()["width"])
+	var _d := current_district()
+	var _dw: float = float(_d["width"])
 	ROAD_HALF = 10.0 * _dw
-	var radii := [150.0, 178.0, 138.0, 190.0, 152.0, 128.0, 168.0, 146.0, 162.0, 132.0, 182.0, 150.0]
+	var radii: Array = CIRCUITS.get(str(_d.get("id", "katwe")), CIRCUITS["katwe"])
 	var n := radii.size()
+	# elevation profile: two whole sine cycles so the loop closes seamlessly
+	var elev: float = float(_d.get("elevation", 0.0))
+	var lump := func(t: float) -> float:
+		if elev <= 0.01:
+			return 0.0
+		return elev * (0.62 * sin(t * TAU * 2.0) + 0.38 * sin(t * TAU * 3.0 + 1.1))
 	var ctrl: Array[Vector2] = []
 	for i in n:
 		var a := TAU * i / n
@@ -169,6 +205,10 @@ func build_track() -> void:
 		for s in steps:
 			var v := catmull(p0, p1, p2, p3, float(s) / steps)
 			track_pts.append(Vector3(v.x, 0.0, v.y))
+	# stamp the elevation on after the footprint is built, using arc position
+	var count := track_pts.size()
+	for i in count:
+		track_pts[i] = Vector3(track_pts[i].x, lump.call(float(i) / float(count)), track_pts[i].z)
 	n_pts = track_pts.size()
 	for i in n_pts:
 		var a := track_pts[wrapi(i - 1, 0, n_pts)]
@@ -200,6 +240,7 @@ func build_track() -> void:
 		st.add_vertex(b2 - rj * ROAD_HALF)
 	var road := MeshInstance3D.new()
 	road.mesh = st.commit()
+	road.name = "Road"
 	add_child(road)
 	var cyan := StandardMaterial3D.new()
 	cyan.albedo_color = Color(0.1, 1.0, 1.0)
@@ -244,6 +285,7 @@ func build_strip(off_a: float, off_b: float, y: float, mat: StandardMaterial3D, 
 		st.add_vertex(b2)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
+	mi.name = "Strip"
 	add_child(mi)
 
 # ============================================================
@@ -460,6 +502,7 @@ func build_cars() -> void:
 		var lat := (0.5 if col == 0 else -0.5) * 5.0
 		cs.pos = track_pts[idx] + right_of(idx) * lat
 		cs.heading = atan2(track_tan[idx].x, track_tan[idx].z)
+		cs.vel_heading = cs.heading
 		cs.seg = idx
 		cs.lap = 0
 		cs.prog = fposmod(cum[idx] - track_len, track_len)
@@ -601,12 +644,19 @@ func build_hud() -> void:
 	add_child(time_lbl)
 
 func hud_paint(c: Control) -> void:
+	if state == GState.GARAGE:
+		draw_garage(c)
+		return
 	draw_story_banner(c, get_process_delta_time())
 	draw_dialogue(c)
-	if state == GState.RACE or state == GState.COUNTDOWN:
+	if state == GState.RACE or state == GState.COUNTDOWN or state == GState.FINISH:
+		draw_minimap(c)
 		draw_touch_buttons(c)
 		if player != null:
 			draw_nitro_meter(c, player)
+			draw_drift_readout(c)
+			draw_boost_vignette(c)
+		draw_money_pop(c)
 
 func layout_buttons(vp: Vector2) -> void:
 	var s := vp.y / 720.0
@@ -663,6 +713,12 @@ func _input(event: InputEvent) -> void:
 			advance_dialogue()
 			get_viewport().set_input_as_handled()
 			return
+	if state == GState.GARAGE:
+		if event is InputEventKey and event.pressed and not event.echo:
+			garage_key(event.keycode)
+		elif (event is InputEventMouseButton or event is InputEventScreenTouch) and event.pressed:
+			garage_click(event.position)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_ESCAPE:
@@ -685,7 +741,7 @@ func _input(event: InputEvent) -> void:
 			restart()
 	if event is InputEventScreenTouch:
 		if state == GState.MENU:
-			start_race()
+			begin_story()
 		elif state == GState.FINISH:
 			restart()
 		else:
@@ -784,6 +840,8 @@ func _process(delta: float) -> void:
 		return
 	tick_dialogue(delta)
 	tick_story_audio(delta)
+	tick_money(delta)
+	hud_check_resize()
 	if dialogue_active:
 		menu_t += delta
 		if state == GState.MENU:
@@ -792,7 +850,7 @@ func _process(delta: float) -> void:
 		painter.queue_redraw()
 		return
 	menu_t += delta
-	if state == GState.MENU:
+	if state == GState.MENU or state == GState.GARAGE:
 		orbit_camera_menu(delta)
 	elif state == GState.COUNTDOWN:
 		state_t += delta
@@ -807,6 +865,8 @@ func _process(delta: float) -> void:
 				step_player(c, delta)
 			else:
 				step_ai(c, delta)
+		resolve_contacts(delta)
+		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)
 		check_finish_order()
@@ -816,6 +876,8 @@ func _process(delta: float) -> void:
 		for c in cars:
 			if not c.finished:
 				step_ai(c, delta)
+		resolve_contacts(delta)
+		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)
 		step_puffs(delta)
@@ -853,6 +915,8 @@ func update_countdown() -> void:
 	if state_t >= go_timer:
 		state = GState.RACE
 		race_time = 0.0
+		count_lbl.visible = false
+		count_lbl.text = ""
 		for c in cars:
 			c.lap_start = 0.0
 
@@ -860,44 +924,64 @@ func step_player(p: CarState, delta: float) -> void:
 	if p.finished:
 		step_coast(p, delta)
 		return
+	if p.stun > 0.0:
+		# recovering from a takedown: no steering authority
+		p.speed = move_toward(p.speed, MAX_SPEED * 0.35, 26.0 * delta)
+		advance(p, delta, false)
+		p.flame_l.visible = false
+		p.flame_r.visible = false
+		return
 	var steer := steer_input()
 	var boosting := false
 	if nitro_held() and p.nitro > 0.0:
 		boosting = true
-		p.nitro = max(0.0, p.nitro - NITRO_DRAIN * delta)
+		if p.nitro > 0.0:
+			p.nitro = max(0.0, p.nitro - NITRO_DRAIN * nitro_drain_mul() * delta)
 		if not audio_nitro.playing:
 			audio_nitro.play()
 	var want_drift := drift_held() and absf(steer) > 0.1 and p.speed > 14.0
 	if want_drift and not p.drifting:
 		p.drifting = true
 		p.drift_time = 0.0
+		p.drift_dir = signf(steer)
+		p.drift_score = 0.0
+		play_action("res://assets/sfx/tire_skid_loop.wav", -16.0, 1.0)
 	if p.drifting:
 		if drift_held() and p.speed > 10.0:
 			p.drift_time += delta
-			p.nitro = min(1.0, p.nitro + DRIFT_FILL * delta)
+			p.nitro = min(1.0, p.nitro + DRIFT_FILL * nitro_fill_mul() * delta)
+			# score grows with speed and with how sideways the car actually is
+			p.drift_score += p.speed * clampf(p.slip * 1.6, 0.05, 1.4) * DRIFT_MULT_GAIN * delta
 		else:
 			p.drifting = false
-			if p.drift_time > 0.9:
-				p.speed = min(p.speed + 9.0, NITRO_SPEED)
-				flash("DRIFT BOOST!", 0.9)
-				shake = 0.4
+			if p.drift_time > 0.55:
+				var tier := drift_tier(p.drift_score)
+				# a committed drift is the fast line out of a corner, not a penalty
+				p.speed = min(p.speed + 7.0 + 4.0 * float(tier), nitro_speed_of())
+				bank_drift(p)
+			else:
+				p.drift_score = 0.0
 			p.drift_time = 0.0
-	var target := MAX_SPEED
+	if not p.drifting and p.drift_score > 0.0:
+		p.drift_score = maxf(0.0, p.drift_score - DRIFT_DECAY * delta)
+	var target := top_speed()
 	if boosting:
-		target = NITRO_SPEED
+		target = nitro_speed_of()
 		shake = max(shake, 0.25)
 	if brake_held():
 		p.speed = max(0.0, p.speed - 30.0 * delta)
 	else:
-		p.speed = move_toward(p.speed, target, ACCEL * delta * (1.6 if boosting else 1.0))
+		p.speed = move_toward(p.speed, target, ACCEL * accel_mul() * delta * (1.6 if boosting else 1.0))
 	if p.drifting:
-		p.speed = min(p.speed, MAX_SPEED * 0.85)
+		p.speed = min(p.speed, top_speed() * 0.96)
 	var rate := DRIFT_TURN_RATE if p.drifting else TURN_RATE
+	rate *= turn_mul()
 	rate *= clamp(p.speed / 12.0, 0.35, 1.0)
 	p.heading += steer * rate * delta
 	advance(p, delta, boosting)
 	p.flame_l.visible = boosting
 	p.flame_r.visible = boosting
+
 
 func step_coast(p: CarState, delta: float) -> void:
 	p.speed = move_toward(p.speed, MAX_SPEED * 0.5, ACCEL * delta)
@@ -911,30 +995,85 @@ func angle_diff(a: float, b: float) -> float:
 
 
 func step_ai(c: CarState, delta: float) -> void:
+	if c.stun > 0.0:
+		c.speed = move_toward(c.speed, MAX_SPEED * 0.3, 30.0 * delta)
+		advance(c, delta, false)
+		return
+	# ---- pace: rubber band, but gentler than before so wins feel earned
 	var gap: float = player.prog - c.prog
-	var bias: float = clampf(gap / 60.0, -0.12, 0.18)
+	var bias: float = clampf(gap / 90.0, -0.10, 0.16)
 	var target: float = c.ai_speed * (1.0 + bias)
-	c.speed = move_toward(c.speed, target, 18.0 * delta)
-	var look_d: float = clamp(c.speed * 0.55, 8.0, 60.0)
-	var pt := point_at_distance(c.prog + look_d)
-	var idx := index_at_distance(c.prog + look_d)
+	# ---- nitro: rivals burn it out of corners like a real racer
+	if c.nitro > 0.45 and absf(angle_bend(c.prog, 70.0)) < 0.30 and c.speed > target * 0.9:
+		c.nitro = maxf(0.0, c.nitro - NITRO_DRAIN * 0.8 * delta)
+		target *= 1.22
+		c.boost_look = true
+	else:
+		c.boost_look = false
+		c.nitro = minf(1.0, c.nitro + 0.05 * delta)
+	c.speed = move_toward(c.speed, target, (16.0 if c.boost_look else 20.0) * delta)
+	# ---- steering: aim down the road, on a personal line
+	var look_d: float = clamp(c.speed * 0.55, 8.0, 70.0)
+	var aim := c.prog + look_d
+	var pt := point_at_distance(aim)
+	var idx := index_at_distance(aim)
+	var want_offset := c.ai_offset
+	# ---- avoidance: swerve around whoever is in front
+	for other: CarState in cars:
+		if other == c:
+			continue
+		var ahead: float = wrapf(other.prog - c.prog, -track_len * 0.5, track_len * 0.5)
+		if ahead > 1.0 and ahead < 14.0 + c.speed * 0.25:
+			var lat_gap: float = other.pos.distance_to(point_at_distance(other.prog))
+			if absf(other.ai_offset - c.ai_offset) < 3.4 or lat_gap < 3.0:
+				var side := 1.0 if c.ai_offset >= other.ai_offset else -1.0
+				want_offset = clampf(other.ai_offset + side * 4.2, -ROAD_HALF * 0.62, ROAD_HALF * 0.62)
+				break
+	c.ai_offset = lerpf(c.ai_offset, want_offset, delta * 1.8)
 	pt += right_of(idx) * c.ai_offset
 	var want := atan2(pt.x - c.pos.x, pt.z - c.pos.z)
 	var diff: float = angle_diff(want, c.heading)
-	c.heading += clamp(diff, -2.2 * delta, 2.2 * delta)
-	advance(c, delta, false)
+	c.heading += clampf(diff, -2.4 * delta, 2.4 * delta)
+	advance(c, delta, c.boost_look)
+	if c.is_player == false:
+		c.flame_l.visible = c.boost_look
+		c.flame_r.visible = c.boost_look
+
+
+## Signed curvature of the track between now and `ahead` metres: a cheap way
+## for the AI to know a corner is coming without a full racing-line solver.
+func angle_bend(from: float, ahead: float) -> float:
+	var t0: Vector3 = track_tan[index_at_distance(from)]
+	var t1: Vector3 = track_tan[index_at_distance(from + ahead)]
+	return angle_diff(atan2(t1.x, t1.z), atan2(t0.x, t0.z))
+
 
 func advance(c: CarState, delta: float, boosting: bool) -> void:
-	var dir := Vector3(sin(c.heading), 0.0, cos(c.heading))
+	# ---- grip model: the car travels where its momentum points, and its
+	#      momentum only slowly follows where the nose points. While drifting
+	#      the nose runs ahead of the velocity, which is what a drift *is*.
+	if c.drifting:
+		c.vel_heading += angle_diff(c.heading, c.vel_heading) * clampf(2.6 * delta, 0.0, 1.0)
+	else:
+		c.vel_heading = lerp_angle(c.vel_heading, c.heading, clampf(10.0 * delta, 0.0, 1.0))
+	c.slip = absf(angle_diff(c.heading, c.vel_heading))
+	var dir := Vector3(sin(c.vel_heading), 0.0, cos(c.vel_heading))
 	c.pos += dir * c.speed * delta
+	c.into_wall = 0.0
 	var idx := index_at_distance(c.prog + c.speed * delta)
 	var cl := point_at_distance(c.prog + c.speed * delta)
 	var r := Vector3(-track_tan[idx].z, 0.0, track_tan[idx].x)
 	var lat := (c.pos - cl).dot(r)
+	c.pos.y = lerpf(c.pos.y, cl.y, clampf(12.0 * delta, 0.0, 1.0))
 	if absf(lat) > ROAD_HALF - 1.2:
 		c.pos = cl + r * signf(lat) * (ROAD_HALF - 1.2)
-		if c.is_player and c.speed > 25.0:
-				shake = max(shake, 0.3)
+		# grazing the barrier barely costs you; a square-on hit hurts
+		c.into_wall = absf(dir.dot(r))
+		wall_hit(c, delta * (0.15 + c.into_wall * 1.6))
+		if c.drifting:
+			c.drifting = false
+			c.drift_score = 0.0
+			c.drift_time = 0.0
 	c.seg = idx
 	c.prev_prog = c.prog
 	c.prog = fposmod(c.prog + c.speed * delta, track_len)
@@ -1007,15 +1146,19 @@ func follow_camera(delta: float, fixed: bool) -> void:
 		return
 	if player == null:
 		return
-	var target_fov: float = 68.0 + clampf(player.speed / MAX_SPEED, 0.0, 1.5) * 10.0
+	var target_fov: float = 68.0 + clampf(player.speed / MAX_SPEED, 0.0, 1.5) * 12.0
 	if nitro_held() and player.nitro > 0.0:
-		target_fov += 12.0
+		target_fov += 15.0
 	cam.fov = lerpf(cam.fov, target_fov, delta * 5.0)
-	var back := 12.0 if fixed else 9.5
-	var dir := Vector3(sin(player.heading), 0.0, cos(player.heading))
-	var want := player.pos + dir * -back + Vector3(0, 4.2, 0)
-	cam.position = cam.position.lerp(want, clamp(delta * 8.0, 0.0, 1.0))
-	var look := player.pos + dir * 8.0 + Vector3(0, 1.5, 0)
+	# closer and lower than the base game: the car fills more of the frame and
+	# the road rushes at you, which is most of what "fast" feels like
+	var back := 10.0 if fixed else 7.9
+	var lift := 3.9 if fixed else 3.05
+	var dir := Vector3(sin(player.vel_heading), 0.0, cos(player.vel_heading))
+	var want := player.pos + dir * -back + Vector3(0, lift, 0)
+	cam.position = cam.position.lerp(want, clamp(delta * 8.5, 0.0, 1.0))
+	# look down the road the car is actually travelling, not where its nose points
+	var look := player.pos + dir * 11.0 + Vector3(0, 1.35, 0)
 	if shake > 0.01:
 		look += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * shake * 0.8
 		cam.position += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * shake * 0.4
@@ -1028,10 +1171,21 @@ func update_visuals(c: CarState) -> void:
 	if c.node == null or not is_instance_valid(c.node):
 		return
 	c.node.position = c.pos
+	# the body points where the nose points, which during a drift is
+	# deliberately not where the car is travelling
 	c.node.rotation.y = c.heading
 	var steer_vis := 0.0
 	if c.is_player and state == GState.RACE:
 		steer_vis = steer_input()
+	if c.drifting and c.speed > 8.0:
+		# smoke off the rear tyres while sliding
+		c.smoke_t -= get_process_delta_time()
+		if c.smoke_t <= 0.0:
+			c.smoke_t = 0.05
+			var back := Vector3(sin(c.heading), 0.0, cos(c.heading)) * -1.3
+			var side := Vector3(cos(c.heading), 0.0, -sin(c.heading)) * 0.85
+			spawn_smoke(c.pos + back + side)
+			spawn_smoke(c.pos + back - side)
 	for ch in c.node.get_children():
 		if ch is MeshInstance3D and ch.has_meta("front"):
 			ch.rotation.y = lerpf(ch.rotation.y, steer_vis * 0.45, 0.3)
@@ -1130,6 +1284,19 @@ const GRID := [
 	{"model": "procela",    "name": "EKIBINA TYPE-X",  "color": Color("#862e9c")},
 ]
 
+# The car Mose actually drives. One signature machine per chapter, each a
+# low, wide model from the CC0 fleet so the player's car changes as the
+# story escalates from a brother's hatchback to a proper supercar.
+const HERO_GRID := [
+	{"model": "pavio",      "name": "BRAVO'S HATCHBACK", "color": Color("#c92a2a")},
+	{"model": "chispa",     "name": "KATWE SPRINT",      "color": Color("#e8590c")},
+	{"model": "brasa",      "name": "EXPRESSWAY SPECIAL", "color": Color("#1864ab")},
+	{"model": "redemoinho", "name": "NAMBOOLE GT",       "color": Color("#f5c542")},
+	{"model": "basalto",    "name": "NILE RUNNER",       "color": Color("#0ca678")},
+	{"model": "temporal",   "name": "ELGON CLIMBER",     "color": Color("#ae3ec9")},
+	{"model": "forja",      "name": "E K I B I N A",     "color": Color("#862e9c")},
+]
+
 var car_meta := {}
 var loaded_models := {}
 var fleet_ready := false
@@ -1166,6 +1333,15 @@ func _load_meta() -> void:
 # ---------------------------------------------------------------- model
 ## Entry point used by the base game: real model if we have one, box if not.
 func make_car(color: Color) -> Node3D:
+	# slot 0 is always the player, and the player gets the chapter hero car
+	if _car_slot == 0:
+		var hero_slot: int = clampi(chapter_index, 0, HERO_GRID.size() - 1)
+		_car_slot += 1
+		if fleet_ready:
+			var hero := make_hero_car(hero_slot)
+			if hero != null:
+				return hero
+		return make_box_car(color)
 	if fleet_ready:
 		var built := make_fleet_car(_car_slot, color)
 		_car_slot += 1
@@ -1173,6 +1349,30 @@ func make_car(color: Color) -> Node3D:
 			return built
 	_car_slot += 1
 	return make_box_car(color)
+
+
+## Builds the player's car from HERO_GRID rather than the rival rotation.
+func make_hero_car(slot: int) -> Node3D:
+	var entry: Dictionary = HERO_GRID[clampi(slot, 0, HERO_GRID.size() - 1)]
+	var model_name: String = str(entry["model"])
+	var packed := _load_model(model_name)
+	if packed == null:
+		return null
+	var root := Node3D.new()
+	var model: Node3D = packed.instantiate()
+	model.name = "Model"
+	root.add_child(model)
+	_apply_livery(model, entry["color"])
+	_hide_baked_shadow(model)
+	var meta: Dictionary = car_meta.get(model_name + ".glb", {})
+	var size: Dictionary = meta.get("size", {})
+	root.set_meta("car_name", entry["name"])
+	root.set_meta("car_length", float(size.get("l", 4.8)))
+	root.set_meta("car_width", float(size.get("w", 2.4)))
+	root.set_meta("wheels", _wheel_map(model))
+	root.set_meta("wheel_radius", _wheel_radius(model))
+	_add_flames(root)
+	return root
 
 
 ## Returns a fully built car node using a real GLB when available.
@@ -1237,11 +1437,19 @@ func _apply_livery(model: Node3D, tint: Color) -> void:
 				continue
 			var std := mat as StandardMaterial3D
 			var rname := std.resource_name.to_lower()
-			var is_body := rname.contains("carroceria") or rname.contains("body") or rname.contains("paint")
+			# The fleet ships body panels under several names: Carroceria is the
+			# textured shell, Pintura the flat panels, Secundaria the accent.
+			# They must all take the SAME tint or the car turns into a patchwork.
+			var is_accent := rname.contains("secundaria")
+			var is_body := (rname.contains("carroceria") or rname.contains("body")
+				or rname.contains("paint") or rname.contains("pintura")
+				or is_accent)
 			if is_body:
 				var copy: StandardMaterial3D = std.duplicate()
 				var base: Color = copy.albedo_color
-				copy.albedo_color = tint.lerp(base, 0.30)
+				# albedo multiplies the panel texture, so a flat tint keeps the
+				# baked shading while giving the whole car one colour
+				copy.albedo_color = tint.darkened(0.42) if is_accent else tint.lightened(0.04)
 				copy.metallic = 0.55
 				copy.roughness = 0.30
 				# a little gold flake so Ugandan sunlight reads on the panels
@@ -1288,26 +1496,32 @@ func _wheel_radius(model: Node3D) -> float:
 
 
 func _add_flames(root: Node3D) -> void:
+	# sized off the real car so a short hatchback doesn't sprout cruise-ship
+	# afterburners, and dim enough that the glow doesn't wash out the frame
+	var car_len: float = float(root.get_meta("car_length", 4.3))
+	var car_wid: float = float(root.get_meta("car_width", 1.9))
 	var flame_mat := StandardMaterial3D.new()
-	flame_mat.albedo_color = Color(0.45, 0.85, 1.0)
+	flame_mat.albedo_color = Color(0.45, 0.85, 1.0, 0.85)
 	flame_mat.emission_enabled = true
-	flame_mat.emission = Color(0.35, 0.75, 1.0)
-	flame_mat.emission_energy_multiplier = 3.2
+	flame_mat.emission = Color(0.30, 0.68, 1.0)
+	flame_mat.emission_energy_multiplier = 1.6
 	flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	for sx: float in [-0.42, 0.42]:
+	flame_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	var sx := car_wid * 0.24
+	for side: float in [-sx, sx]:
 		var fl := MeshInstance3D.new()
 		var fm := CylinderMesh.new()
-		fm.top_radius = 0.09
-		fm.bottom_radius = 0.2
-		fm.height = 1.1
+		fm.top_radius = 0.04
+		fm.bottom_radius = 0.11
+		fm.height = 0.62
 		fm.material = flame_mat
 		fl.mesh = fm
 		fl.rotation_degrees.x = 90.0
-		fl.position = Vector3(sx, 0.42, -2.35)
+		fl.position = Vector3(side, 0.5, -(car_len * 0.5 - 0.05))
 		fl.visible = false
 		fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(fl)
-		root.set_meta("flame_l" if sx < 0.0 else "flame_r", fl)
+		root.set_meta("flame_l" if side < 0.0 else "flame_r", fl)
 
 
 ## Spin + steer the GLB wheels. Called from update_visuals.
@@ -1490,49 +1704,49 @@ const STORY := {
 # Each district reshapes the same track generator: width, elevation, sky, road.
 const DISTRICTS := {
 	"katwe": {
-		"name": "KATWE", "region": "KAMPALA CENTRAL",
+		"id": "katwe", "name": "KATWE", "region": "KAMPALA CENTRAL",
 		"sky": Color(0.42, 0.30, 0.36), "horizon": Color(1.0, 0.62, 0.36),
 		"ambient": Color(0.50, 0.42, 0.46), "sun": Color(1.0, 0.78, 0.55), "sun_energy": 1.5,
 		"road": Color(0.20, 0.18, 0.17), "line_a": Color(0.10, 0.95, 0.88), "line_b": Color(1.0, 0.30, 0.72),
 		"width": 0.86, "elevation": 0.0, "blurb": "Ironworking quarter. Sparks, fumes, hot metal at six in the morning.",
 	},
 	"owino": {
-		"name": "OWINO", "region": "ST. BALIKUDDEMBE",
+		"id": "owino", "name": "OWINO", "region": "ST. BALIKUDDEMBE",
 		"sky": Color(0.36, 0.40, 0.52), "horizon": Color(0.86, 0.84, 0.80),
 		"ambient": Color(0.55, 0.54, 0.55), "sun": Color(1.0, 0.97, 0.90), "sun_energy": 1.9,
 		"road": Color(0.24, 0.22, 0.21), "line_a": Color(1.0, 0.78, 0.15), "line_b": Color(0.95, 0.25, 0.20),
 		"width": 0.74, "elevation": 0.0, "blurb": "Six thousand stalls. The tightest street circuit in the city.",
 	},
 	"expressway": {
-		"name": "ENTEBBE EXPRESSWAY", "region": "KAMPALA - ENTEBBE",
+		"id": "expressway", "name": "ENTEBBE EXPRESSWAY", "region": "KAMPALA - ENTEBBE",
 		"sky": Color(0.03, 0.05, 0.14), "horizon": Color(0.12, 0.16, 0.30),
 		"ambient": Color(0.20, 0.24, 0.42), "sun": Color(0.62, 0.72, 1.0), "sun_energy": 0.55,
 		"road": Color(0.09, 0.10, 0.13), "line_a": Color(0.20, 0.55, 1.0), "line_b": Color(1.0, 0.20, 0.55),
 		"width": 1.15, "elevation": 0.0, "blurb": "The toll road to the airport. The lake is a rumour on your right.",
 	},
 	"namboole": {
-		"name": "NAMBOOLE", "region": "KIRA - NAMBOOLE",
+		"id": "namboole", "name": "NAMBOOLE", "region": "KIRA - NAMBOOLE",
 		"sky": Color(0.24, 0.12, 0.34), "horizon": Color(0.86, 0.34, 0.44),
 		"ambient": Color(0.44, 0.30, 0.46), "sun": Color(1.0, 0.62, 0.62), "sun_energy": 1.0,
 		"road": Color(0.16, 0.14, 0.17), "line_a": Color(0.55, 0.25, 0.95), "line_b": Color(1.0, 0.18, 0.55),
 		"width": 1.0, "elevation": 0.0, "blurb": "Mandela National Stadium's outer ring. Ekibina decides who is worth watching.",
 	},
 	"jinja": {
-		"name": "JINJA", "region": "EASTERN UGANDA",
+		"id": "jinja", "name": "JINJA", "region": "EASTERN UGANDA",
 		"sky": Color(0.28, 0.18, 0.34), "horizon": Color(1.0, 0.52, 0.22),
 		"ambient": Color(0.46, 0.34, 0.40), "sun": Color(1.0, 0.66, 0.32), "sun_energy": 1.15,
 		"road": Color(0.18, 0.16, 0.16), "line_a": Color(0.10, 0.85, 0.62), "line_b": Color(1.0, 0.48, 0.10),
 		"width": 0.92, "elevation": 3.0, "blurb": "The source of the Nile runs downhill fast. Sugar cane trucks own the daylight.",
 	},
 	"sipi": {
-		"name": "SIPI FALLS", "region": "MT. ELGON, MBALE",
+		"id": "sipi", "name": "SIPI FALLS", "region": "MT. ELGON, MBALE",
 		"sky": Color(0.22, 0.30, 0.28), "horizon": Color(0.72, 0.82, 0.76),
 		"ambient": Color(0.42, 0.50, 0.46), "sun": Color(0.92, 0.96, 0.86), "sun_energy": 1.3,
 		"road": Color(0.16, 0.17, 0.15), "line_a": Color(0.20, 0.80, 0.45), "line_b": Color(0.85, 0.95, 0.55),
 		"width": 0.84, "elevation": 26.0, "blurb": "Coffee terraces and cliff roads. Grip is a negotiation, not a guarantee.",
 	},
 	"nakawa": {
-		"name": "NAKAWA CIRCUIT", "region": "NAKAWA, KAMPALA",
+		"id": "nakawa", "name": "NAKAWA CIRCUIT", "region": "NAKAWA, KAMPALA",
 		"sky": Color(0.02, 0.02, 0.06), "horizon": Color(0.10, 0.10, 0.18),
 		"ambient": Color(0.18, 0.20, 0.32), "sun": Color(0.60, 0.66, 1.0), "sun_energy": 0.5,
 		"road": Color(0.08, 0.08, 0.10), "line_a": Color(1.0, 0.82, 0.10), "line_b": Color(0.90, 0.10, 0.15),
@@ -1597,7 +1811,7 @@ func apply_district() -> void:
 				env.glow_bloom = 0.08
 				env.fog_enabled = true
 				env.fog_light_color = d["horizon"]
-				env.fog_density = 0.0011
+				env.fog_density = 0.0018
 		elif child is DirectionalLight3D:
 			var sun := child as DirectionalLight3D
 			sun.light_color = d["sun"]
@@ -1608,6 +1822,7 @@ func apply_district() -> void:
 	# --- road surface colour (the neon strips stay; they read as Ugandan
 	#     market lanterns at night and as painted kerbs by day)
 	_restyle_road(d)
+	build_barriers()
 
 	# --- world dressing: real Ugandan street clutter
 	upgrade_sky()
@@ -1802,6 +2017,12 @@ func draw_chapter_result(c: Control, won: bool) -> void:
 
 # ---------------------------------------------------------------- flow
 func on_race_start() -> void:
+	# different chapters get genuinely different circuits
+	if _built_chapter != chapter_index:
+		_built_chapter = chapter_index
+		apply_district()
+		rebuild_world_for_chapter()
+		build_cars()
 	apply_district()
 	name_the_rivals()
 	var ch := current_chapter()
@@ -1813,15 +2034,40 @@ func on_race_start() -> void:
 
 func after_finish(won: bool) -> void:
 	var ch := current_chapter()
+	# ---- prize money by finishing position (p19 economy)
+	var place: int = clampi(finish_rank - 1, 0, PRIZE.size() - 1)
+	var prize: int = int(PRIZE[place])
+	add_money(prize)
+	commit_lap_best()
 	begin_dialogue(ch["outro"], func() -> void:
 		if won:
 			var chapters: Array = STORY["chapters"]
 			chapter_index = mini(chapter_index + 1, chapters.size() - 1)
-			restart()
+			save_career()
+			open_garage()
 		else:
-			restart()
+			save_career()
+			open_garage()
 	)
+
+
+## Best-lap bookkeeping has to happen before the dialogue so the garage
+## and the result card agree.
+func commit_lap_best() -> void:
+	var ch := current_chapter()
+	if player == null or player.best_lap < 0.0:
+		return
+	var best: Dictionary = career.get("best_lap", {})
+	var key: String = str(ch["id"])
+	var old: float = float(best.get(key, 1e9))
+	if player.best_lap < old:
+		best[key] = player.best_lap
+		career["best_lap"] = best
+		add_money(25000)   # lap record bonus
+		flash("NEW LAP RECORD  +%s" % format_money(25000), 1.4)
+	save_career()
 var cam_override := false
+var _built_chapter := -1
 
 # ---------------------------------------------------------------- audio
 ## Replaces the base game's oscillator with the generated engine, skid and
@@ -1945,7 +2191,9 @@ func dress_city() -> void:
 			var tangent: Vector3 = track_tan[idx]
 			var side := 1.0 if randf() < 0.5 else -1.0
 			var right := Vector3(-tangent.z, 0.0, tangent.x)
-			var near: float = maxf(float(plan["near"]), ROAD_HALF + 3.0)
+			# kit pieces are scaled up to ~5x, and their ground pads reach
+			# inward several metres, so keep them clear of the racing surface
+			var near: float = maxf(float(plan["near"]), ROAD_HALF + 7.0)
 			var offset := randf_range(near, maxf(near + 1.0, float(plan["far"])))
 			var pos := base + right * offset * side
 
@@ -1994,7 +2242,7 @@ func upgrade_sky() -> void:
 			env.ambient_light_energy = 1.0
 			env.fog_enabled = true
 			env.fog_light_color = d["horizon"]
-			env.fog_density = 0.0009
+			env.fog_density = 0.0016
 			env.fog_sky_affect = 0.25
 
 
@@ -2011,3 +2259,678 @@ func repaint_ground() -> void:
 				mat.albedo_color = ground_col.darkened(0.35)
 				mat.roughness = 1.0
 				mi.material_override = mat
+# ============================================================
+#  NITRO RUSH - part p19: FEEL PASS
+#  Everything the base game was missing next to Asphalt Nitro:
+#    * car-to-car contact, trading paint and TAKEDOWNS
+#    * walls that actually cost you speed
+#    * drift scoring with NICE / GOOD / PERFECT tiers
+#    * a career wallet, prizes and a four-line upgrade economy
+#    * a live minimap and a boost vignette
+#    * a HUD that reflows for any aspect ratio (phones included)
+# ============================================================
+
+const SAVE_PATH := "user://nitro_rush_career.json"
+const MONEY_START := 35000
+const PRIZE := [140000, 85000, 55000, 32000, 18000]
+
+const UPGRADES := [
+	{"id": "engine", "name": "ENGINE", "desc": "Top speed", "costs": [60000, 110000, 175000]},
+	{"id": "tyres", "name": "TYRES", "desc": "Steering", "costs": [45000, 85000, 140000]},
+	{"id": "nitro", "name": "NITRO", "desc": "Burn and refill", "costs": [50000, 95000, 155000]},
+	{"id": "weight", "name": "WEIGHT", "desc": "Acceleration", "costs": [40000, 78000, 130000]},
+]
+
+var career: Dictionary = {}
+var _hud_vp := Vector2.ZERO
+var _minimap_bounds := Rect2()
+var garage_rects := {}
+var _garage_msg := ""
+var _garage_msg_t := 0.0
+var _money_pop := 0.0
+var _money_pop_t := 0.0
+
+# ------------------------------------------------------------ career save
+func default_career() -> Dictionary:
+	return {
+		"money": MONEY_START,
+		"chapter": 0,
+		"upgrades": {"engine": 0, "tyres": 0, "nitro": 0, "weight": 0},
+		"best_lap": {},
+		"takedowns": 0,
+		"drift_total": 0,
+	}
+
+
+func load_career() -> void:
+	career = default_career()
+	if FileAccess.file_exists(SAVE_PATH):
+		var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+		if f != null:
+			var txt := f.get_as_text()
+			f.close()
+			var parsed: Variant = JSON.parse_string(txt)
+			if parsed is Dictionary:
+				var d: Dictionary = parsed
+				for k: String in d.keys():
+					career[k] = d[k]
+				var up: Variant = career.get("upgrades", {})
+				if not (up is Dictionary):
+					career["upgrades"] = {"engine": 0, "tyres": 0, "nitro": 0, "weight": 0}
+	chapter_index = clampi(int(career.get("chapter", 0)), 0, STORY["chapters"].size() - 1)
+
+
+func save_career() -> void:
+	career["chapter"] = chapter_index
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify(career))
+	f.close()
+
+
+func money() -> int:
+	return int(career.get("money", 0))
+
+
+func add_money(amount: int) -> void:
+	career["money"] = money() + amount
+	_money_pop = float(amount)
+	_money_pop_t = 1.3
+
+
+func upg(id: String) -> int:
+	var up: Dictionary = career.get("upgrades", {})
+	return int(up.get(id, 0))
+
+
+func upg_max(id: String) -> int:
+	for row: Dictionary in UPGRADES:
+		if str(row["id"]) == id:
+			var c: Array = row["costs"]
+			return c.size()
+	return 0
+
+
+func upg_cost(id: String) -> int:
+	var lvl := upg(id)
+	for row: Dictionary in UPGRADES:
+		if str(row["id"]) == id:
+			var c: Array = row["costs"]
+			if lvl >= c.size():
+				return -1
+			return int(c[lvl])
+	return -1
+
+
+## Returns "" on success, otherwise the reason it failed.
+func buy_upgrade(id: String) -> String:
+	var cost := upg_cost(id)
+	if cost < 0:
+		return "MAXED"
+	if money() < cost:
+		return "NOT ENOUGH"
+	var up: Dictionary = career.get("upgrades", {})
+	up[id] = upg(id) + 1
+	career["upgrades"] = up
+	career["money"] = money() - cost
+	save_career()
+	play_action("res://assets/sfx/reward.wav", -8.0, 1.15)
+	flash("%s UPGRADED" % id.to_upper(), 1.0)
+	return ""
+
+
+# ------------------------------------------------------------ derived stats
+func top_speed() -> float:
+	return MAX_SPEED * (1.0 + 0.05 * float(upg("engine")))
+
+
+func nitro_speed_of() -> float:
+	return NITRO_SPEED * (1.0 + 0.05 * float(upg("engine")))
+
+
+func accel_mul() -> float:
+	return 1.0 + 0.07 * float(upg("weight"))
+
+
+func turn_mul() -> float:
+	return 1.0 + 0.08 * float(upg("tyres"))
+
+
+func nitro_drain_mul() -> float:
+	return 1.0 - 0.12 * float(upg("nitro"))
+
+
+func nitro_fill_mul() -> float:
+	return 1.0 + 0.18 * float(upg("nitro"))
+
+
+func format_money(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	var c := 0
+	for i in range(s.length() - 1, -1, -1):
+		out = s[i] + out
+		c += 1
+		if c % 3 == 0 and i > 0:
+			out = "," + out
+	return ("-" if n < 0 else "") + "UGX " + out
+
+
+# ------------------------------------------------------------ car contact
+## Pushes overlapping cars apart, trades speed and decides takedowns.
+func resolve_contacts(delta: float) -> void:
+	var min_sep := 2.35
+	for i in cars.size():
+		var a: CarState = cars[i]
+		if a.stun > 0.0:
+			a.stun = maxf(0.0, a.stun - delta)
+		for j in range(i + 1, cars.size()):
+			var b: CarState = cars[j]
+			var d: Vector3 = b.pos - a.pos
+			d.y = 0.0
+			var dist := d.length()
+			if dist > min_sep or dist < 0.0001:
+				continue
+			var n := d / dist
+			var push := (min_sep - dist) * 0.5
+			a.pos -= n * push
+			b.pos += n * push
+			# closing speed along the contact normal
+			var va: Vector3 = Vector3(sin(a.heading), 0.0, cos(a.heading)) * a.speed
+			var vb: Vector3 = Vector3(sin(b.heading), 0.0, cos(b.heading)) * b.speed
+			var rel: float = (va - vb).dot(n)
+			# both lose a little momentum - trading paint costs you
+			a.speed *= 0.985
+			b.speed *= 0.985
+			if rel > 4.0 and a.speed > b.speed + 6.0 and b.stun <= 0.0:
+				takedown(b, a)
+			elif rel < -4.0 and b.speed > a.speed + 6.0 and a.stun <= 0.0:
+				takedown(a, b)
+
+
+func takedown(victim: CarState, by: CarState) -> void:
+	victim.stun = 1.2
+	victim.speed *= 0.55
+	victim.heading += randf_range(-0.55, 0.55)
+	victim.drifting = false
+	victim.drift_score = 0.0
+	shake = maxf(shake, 0.55)
+	spawn_puff(victim.pos)
+	if by.is_player:
+		var bonus := 15000
+		career["takedowns"] = int(career.get("takedowns", 0)) + 1
+		add_money(bonus)
+		flash("TAKEDOWN!  +%s" % format_money(bonus), 1.3)
+		play_action("res://assets/sfx/crash.wav", -4.0)
+		save_career()
+	elif victim.is_player:
+		flash("TAKEN OUT", 1.3)
+		play_action("res://assets/sfx/crash.wav", -3.0)
+
+
+## Called from advance() when the road edge clamps a car.
+func wall_hit(c: CarState, delta: float) -> void:
+	c.speed *= 1.0 - clampf(2.6 * delta, 0.0, 0.45)
+	if c.into_wall > 0.45:
+		c.wall_t += delta
+		if c.is_player:
+			shake = maxf(shake, 0.35)
+			if c.wall_t > 0.7:
+				c.wall_t = 0.0
+				play_action("res://assets/sfx/crash.wav", -10.0)
+	elif c.is_player:
+		shake = maxf(shake, 0.12)
+
+
+# ------------------------------------------------------------ drift scoring
+func drift_tier(score: float) -> int:
+	if score >= 300.0:
+		return 3
+	if score >= 170.0:
+		return 2
+	if score >= 80.0:
+		return 1
+	return 0
+
+
+func drift_tier_name(t: int) -> String:
+	match t:
+		3:
+			return "PERFECT DRIFT"
+		2:
+			return "GOOD DRIFT"
+		1:
+			return "NICE DRIFT"
+	return "DRIFT"
+
+
+## Converts a finished drift into money and a nitro payout.
+func bank_drift(p: CarState) -> void:
+	if p.drift_score <= 1.0:
+		p.drift_score = 0.0
+		return
+	var tier := drift_tier(p.drift_score)
+	var payout := int(p.drift_score * 9.0) * maxi(1, tier)
+	p.nitro = min(1.0, p.nitro + 0.06 * float(tier))
+	career["drift_total"] = int(career.get("drift_total", 0)) + int(p.drift_score)
+	add_money(payout)
+	flash("%s  +%s" % [drift_tier_name(tier), format_money(payout)], 1.1)
+	if tier >= 2:
+		shake = maxf(shake, 0.3)
+	play_action("res://assets/sfx/tire_skid_loop.wav", -8.0, 1.0 + 0.1 * float(tier))
+	p.drift_score = 0.0
+
+
+# ------------------------------------------------------------ minimap
+func _compute_track_bounds() -> void:
+	if _minimap_bounds.size != Vector2.ZERO:
+		return
+	var mn := Vector2(1e9, 1e9)
+	var mx := Vector2(-1e9, -1e9)
+	for pt in track_pts:
+		mn.x = minf(mn.x, pt.x)
+		mn.y = minf(mn.y, pt.z)
+		mx.x = maxf(mx.x, pt.x)
+		mx.y = maxf(mx.y, pt.z)
+	_minimap_bounds = Rect2(mn, mx - mn)
+
+
+func _minimap_point(world: Vector3, box: Rect2) -> Vector2:
+	var b := _minimap_bounds
+	var s := minf(box.size.x / maxf(b.size.x, 1.0), box.size.y / maxf(b.size.y, 1.0))
+	return Vector2(
+		box.position.x + (world.x - b.position.x) * s + (box.size.x - b.size.x * s) * 0.5,
+		box.position.y + (world.z - b.position.y) * s + (box.size.y - b.size.y * s) * 0.5)
+
+
+func draw_minimap(c: Control) -> void:
+	if track_pts.size() < 4 or player == null:
+		return
+	_compute_track_bounds()
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var box := Rect2(vp.x - 190.0 * s, 20.0 * s, 170.0 * s, 130.0 * s)
+	c.draw_rect(box.grow(6.0 * s), Color(0, 0, 0, 0.45))
+	c.draw_rect(box.grow(6.0 * s), Color(1, 1, 1, 0.18), false, 1.5 * s)
+	var step := maxi(1, n_pts / 90)
+	var prev := _minimap_point(track_pts[0], box)
+	for i in range(step, n_pts + step, step):
+		var cur := _minimap_point(track_pts[i % n_pts], box)
+		c.draw_line(prev, cur, Color(0.75, 0.85, 1.0, 0.55), maxf(1.5, 2.0 * s))
+		prev = cur
+	for car: CarState in cars:
+		var q := _minimap_point(car.pos, box)
+		if car.is_player:
+			c.draw_circle(q, 5.0 * s, Color(1.0, 0.85, 0.15))
+			c.draw_circle(q, 2.4 * s, Color(0.1, 0.1, 0.1))
+		else:
+			c.draw_circle(q, 3.4 * s, Color(1.0, 0.28, 0.42, 0.95))
+
+
+# ------------------------------------------------------------ extra HUD paint
+func draw_boost_vignette(c: Control) -> void:
+	if player == null:
+		return
+	var active := nitro_held() and player.nitro > 0.0 and state == GState.RACE
+	if not active:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var w := 90.0 * s
+	var blue := Color(0.25, 0.6, 1.0, 0.20)
+	var edge := Color(0.25, 0.6, 1.0, 0.0)
+	for i in 4:
+		var a := blue
+		a.a = blue.a * (1.0 - float(i) * 0.22)
+		var t := float(i) * w * 0.34
+		c.draw_rect(Rect2(0, 0, vp.x, t), Color(0, 0, 0, 0))
+		c.draw_rect(Rect2(0, 0, t + 4.0, vp.y), a)
+		c.draw_rect(Rect2(vp.x - t - 4.0, 0, t + 4.0, vp.y), a)
+	edge.a = 0.01
+
+
+func draw_drift_readout(c: Control) -> void:
+	if player == null or not player.drifting or player.drift_score < 1.0:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var tier := drift_tier(player.drift_score)
+	var col := Color(0.55, 0.85, 1.0)
+	if tier == 2:
+		col = Color(1.0, 0.82, 0.2)
+	elif tier == 3:
+		col = Color(1.0, 0.42, 0.75)
+	var txt := "%s  %d" % [drift_tier_name(tier), int(player.drift_score)]
+	var f: Font = ThemeDB.fallback_font
+	c.draw_string(f, Vector2(vp.x * 0.5 - 150.0 * s, vp.y * 0.28), txt,
+		HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s, int(30.0 * s), col)
+
+
+func draw_money_pop(c: Control) -> void:
+	if _money_pop_t <= 0.0:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var a := clampf(_money_pop_t / 1.3, 0.0, 1.0)
+	var rise := (1.0 - a) * 26.0 * s
+	var col := Color(0.35, 1.0, 0.55, a)
+	var txt := "+" + format_money(int(_money_pop))
+	c.draw_string(ThemeDB.fallback_font,
+		Vector2(vp.x * 0.5 - 160.0 * s, vp.y * 0.80 - rise), txt,
+		HORIZONTAL_ALIGNMENT_CENTER, 320.0 * s, int(26.0 * s), col)
+
+
+func tick_money(delta: float) -> void:
+	if _money_pop_t > 0.0:
+		_money_pop_t = maxf(0.0, _money_pop_t - delta)
+	if _garage_msg_t > 0.0:
+		_garage_msg_t = maxf(0.0, _garage_msg_t - delta)
+
+
+# ------------------------------------------------------------ garage screen
+func open_garage() -> void:
+	state = GState.GARAGE
+	state_t = 0.0
+	# the HUD labels are siblings drawn after the painter, so they have to be
+	# hidden explicitly or the menu title sits on top of the garage
+	for l: Label in [title_lbl, sub_lbl, hint_lbl, speed_lbl, lap_lbl, pos_lbl,
+			time_lbl, result_lbl, count_lbl, paused_lbl]:
+		if l != null:
+			l.visible = false
+	save_career()
+
+
+func close_garage() -> void:
+	var chapters: Array = STORY["chapters"]
+	var won_all := chapter_index >= chapters.size() - 1
+	save_career()
+	garage_rects.clear()
+	if won_all:
+		chapter_index = 0
+		career["money"] = money()
+		save_career()
+	state = GState.MENU
+	build_cars()
+	title_lbl.text = STORY["title"]
+	title_lbl.visible = true
+	sub_lbl.visible = true
+	hint_lbl.visible = true
+	speed_lbl.visible = true
+	lap_lbl.visible = true
+	pos_lbl.visible = true
+	time_lbl.visible = true
+	result_lbl.visible = false
+	count_lbl.visible = false
+	sub_lbl.text = "K A M P A L A"
+
+
+func layout_garage(vp: Vector2) -> void:
+	garage_rects.clear()
+	var s := vp.y / 720.0
+	var row_h := 84.0 * s
+	var top := vp.y * 0.30
+	for i in UPGRADES.size():
+		garage_rects["up%d" % i] = Rect2(vp.x * 0.5 - 300.0 * s, top + float(i) * (row_h + 14.0 * s), 600.0 * s, row_h)
+	garage_rects["go"] = Rect2(vp.x * 0.5 - 220.0 * s, top + 4.0 * (row_h + 14.0 * s) + 24.0 * s, 440.0 * s, 72.0 * s)
+
+
+func draw_garage(c: Control) -> void:
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	layout_garage(vp)
+	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.03, 0.06, 0.82))
+	var f: Font = ThemeDB.fallback_font
+	var ch := current_chapter()
+	var header := "GARAGE  -  after \"%s\"" % str(ch["title"])
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.15), header,
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(30.0 * s), Color(0.85, 0.92, 1.0))
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.21), format_money(money()),
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(40.0 * s), Color(0.35, 1.0, 0.55))
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.255),
+		"Tap a part to buy  \u2022  1-4 on keyboard  \u2022  SPACE to race",
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(18.0 * s), Color(1, 1, 1, 0.55))
+	for i in UPGRADES.size():
+		var row: Dictionary = UPGRADES[i]
+		var id := str(row["id"])
+		var r: Rect2 = garage_rects["up%d" % i]
+		var lvl := upg(id)
+		var mx := upg_max(id)
+		c.draw_rect(r, Color(0.10, 0.14, 0.22, 0.92))
+		c.draw_rect(r, Color(0.35, 0.55, 0.85, 0.55), false, 1.5 * s)
+		c.draw_string(f, r.position + Vector2(20.0 * s, 34.0 * s), str(row["name"]),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, int(24.0 * s), Color(1, 1, 1))
+		c.draw_string(f, r.position + Vector2(20.0 * s, 62.0 * s), str(row["desc"]),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, int(16.0 * s), Color(1, 1, 1, 0.55))
+		# level pips
+		for k in mx:
+			var pr := Rect2(r.position + Vector2(210.0 * s + float(k) * 28.0 * s, 34.0 * s), Vector2(20.0 * s, 20.0 * s))
+			var on := k < lvl
+			c.draw_rect(pr, Color(0.35, 1.0, 0.6) if on else Color(1, 1, 1, 0.18))
+		var cost := upg_cost(id)
+		var label := "MAX" if cost < 0 else format_money(cost)
+		var col := Color(1, 1, 1, 0.35)
+		if cost >= 0:
+			col = Color(0.35, 1.0, 0.55) if money() >= cost else Color(1.0, 0.45, 0.45)
+		c.draw_string(f, r.position + Vector2(r.size.x - 220.0 * s, 52.0 * s), label,
+			HORIZONTAL_ALIGNMENT_RIGHT, 195.0 * s, int(22.0 * s), col)
+	var go: Rect2 = garage_rects["go"]
+	c.draw_rect(go, Color(1.0, 0.72, 0.15, 0.92))
+	c.draw_string(f, go.position + Vector2(0, go.size.y * 0.68), "RACE THE NEXT CHAPTER",
+		HORIZONTAL_ALIGNMENT_CENTER, go.size.x, int(26.0 * s), Color(0.05, 0.05, 0.1))
+	if _garage_msg_t > 0.0:
+		c.draw_string(f, Vector2(vp.x * 0.5 - 300.0 * s, vp.y * 0.93), _garage_msg,
+			HORIZONTAL_ALIGNMENT_CENTER, 600.0 * s, int(24.0 * s), Color(1.0, 0.5, 0.5))
+
+
+func garage_msg(txt: String) -> void:
+	_garage_msg = txt
+	_garage_msg_t = 1.6
+
+
+func garage_click(pos: Vector2) -> void:
+	layout_garage(get_viewport().get_visible_rect().size)
+	if garage_rects.get("go", Rect2()).has_point(pos):
+		close_garage()
+		return
+	for i in UPGRADES.size():
+		if (garage_rects["up%d" % i] as Rect2).has_point(pos):
+			try_buy(str((UPGRADES[i] as Dictionary)["id"]))
+			return
+
+
+func try_buy(id: String) -> void:
+	var err := buy_upgrade(id)
+	if err != "":
+		garage_msg(err)
+		play_action("res://assets/sfx/countdown_beep.wav", -14.0, 0.7)
+
+
+func garage_key(keycode: int) -> bool:
+	if state != GState.GARAGE:
+		return false
+	match keycode:
+		KEY_1, KEY_2, KEY_3, KEY_4:
+			try_buy(str((UPGRADES[keycode - KEY_1] as Dictionary)["id"]))
+			return true
+		KEY_SPACE, KEY_ENTER, KEY_ESCAPE:
+			close_garage()
+			return true
+	return true
+
+
+# ------------------------------------------------------------ responsive HUD
+## Re-anchors every HUD label for the current viewport. The base game
+## hard-coded 1280x720, which put the speedo off-screen on a phone.
+func layout_hud(vp: Vector2) -> void:
+	_hud_vp = vp
+	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	var pad := 24.0 * s
+	if speed_lbl != null:
+		speed_lbl.add_theme_font_size_override("font_size", int(34.0 * s))
+		speed_lbl.size = Vector2(220.0 * s, 46.0 * s)
+		speed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		speed_lbl.position = Vector2(vp.x - 220.0 * s - pad - 200.0 * s, vp.y - 62.0 * s - 12.0 * s)
+	if lap_lbl != null:
+		lap_lbl.add_theme_font_size_override("font_size", int(24.0 * s))
+		lap_lbl.position = Vector2(pad, vp.y - 56.0 * s)
+	if pos_lbl != null:
+		pos_lbl.add_theme_font_size_override("font_size", int(28.0 * s))
+		pos_lbl.position = Vector2(pad, pad)
+	if time_lbl != null:
+		# top centre, clear of both the position readout and the minimap
+		time_lbl.add_theme_font_size_override("font_size", int(32.0 * s))
+		time_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		time_lbl.size = Vector2(300.0 * s, 44.0 * s)
+		time_lbl.position = Vector2(vp.x * 0.5 - 150.0 * s, pad)
+	if title_lbl != null:
+		title_lbl.add_theme_font_size_override("font_size", int(74.0 * s))
+		title_lbl.position.y = 140.0 * s
+	if sub_lbl != null:
+		sub_lbl.add_theme_font_size_override("font_size", int(30.0 * s))
+		sub_lbl.position.y = 220.0 * s
+	if hint_lbl != null:
+		hint_lbl.add_theme_font_size_override("font_size", int(22.0 * s))
+		hint_lbl.position.y = 300.0 * s
+	if flash_lbl != null:
+		flash_lbl.add_theme_font_size_override("font_size", int(34.0 * s))
+		flash_lbl.position.y = vp.y * 0.185
+	if count_lbl != null:
+		count_lbl.add_theme_font_size_override("font_size", int(110.0 * s))
+		count_lbl.position.y = vp.y * 0.42
+
+
+func hud_check_resize() -> void:
+	var vp := get_viewport().get_visible_rect().size
+	if vp != _hud_vp:
+		layout_hud(vp)
+
+
+# ------------------------------------------------------------ barriers
+## Low concrete barriers with a glowing top rail, hard against the line the
+## physics already clamps cars to. Without these the invisible wall feel
+## arbitrary; with them a scrape reads as a scrape.
+var _barrier_node: Node3D = null
+
+
+func build_barriers() -> void:
+	if _barrier_node != null and is_instance_valid(_barrier_node):
+		_barrier_node.queue_free()
+	_barrier_node = Node3D.new()
+	_barrier_node.name = "Barriers"
+	add_child(_barrier_node)
+	# Concrete, deliberately independent of the district palette: the wall has
+	# to read against both the dark tarmac and the brown ground, and the rail
+	# has to contrast with the neon strip it sits on rather than match it.
+	var wall_col := Color(0.58, 0.58, 0.62)
+	var rail_col := Color(1.0, 0.86, 0.42)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = wall_col
+	mat.roughness = 0.92
+	mat.emission_enabled = true
+	mat.emission = wall_col.darkened(0.6)
+	mat.emission_energy_multiplier = 0.25
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(mat)
+	var h := 1.05
+	for side in [-1.0, 1.0]:
+		var inset: float = ROAD_HALF - 0.15
+		for i in n_pts:
+			var j := (i + 1) % n_pts
+			var oi: Vector3 = right_of(i) * side * inset
+			var oj: Vector3 = right_of(j) * side * inset
+			var a0: Vector3 = track_pts[i] + oi
+			var a1: Vector3 = track_pts[i] + oi + Vector3(0, h, 0)
+			var b0: Vector3 = track_pts[j] + oj
+			var b1: Vector3 = track_pts[j] + oj + Vector3(0, h, 0)
+			st.set_normal(Vector3(-side, 0.0, 0.0))
+			st.add_vertex(a0)
+			st.add_vertex(b0)
+			st.add_vertex(b1)
+			st.add_vertex(a0)
+			st.add_vertex(b1)
+			st.add_vertex(a1)
+	var walls := MeshInstance3D.new()
+	walls.mesh = st.commit()
+	_barrier_node.add_child(walls)
+	# glowing rail on top of each barrier
+	var rail := StandardMaterial3D.new()
+	rail.albedo_color = rail_col
+	rail.emission_enabled = true
+	rail.emission = rail_col
+	rail.emission_energy_multiplier = 2.6
+	rail.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for side in [-1.0, 1.0]:
+		var st2 := SurfaceTool.new()
+		st2.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st2.set_material(rail)
+		var inset: float = ROAD_HALF - 0.15
+		for i in n_pts:
+			var j := (i + 1) % n_pts
+			var oi: Vector3 = right_of(i) * side * inset
+			var oj: Vector3 = right_of(j) * side * inset
+			var ai0: Vector3 = track_pts[i] + oi + Vector3(0, h, 0)
+			var ai1: Vector3 = track_pts[i] + oi + Vector3(0, h + 0.16, 0)
+			var bj0: Vector3 = track_pts[j] + oj + Vector3(0, h, 0)
+			var bj1: Vector3 = track_pts[j] + oj + Vector3(0, h + 0.16, 0)
+			st2.set_normal(Vector3(-side, 0.0, 0.0))
+			st2.add_vertex(ai0)
+			st2.add_vertex(bj0)
+			st2.add_vertex(bj1)
+			st2.add_vertex(ai0)
+			st2.add_vertex(bj1)
+			st2.add_vertex(ai1)
+		var rm := MeshInstance3D.new()
+		rm.mesh = st2.commit()
+		_barrier_node.add_child(rm)
+
+
+# ------------------------------------------------------------ per-chapter world
+## The base game generated the circuit exactly once, at boot, so every chapter
+## reused Katwe's width and layout. This tears the circuit down and rebuilds it
+## for the district about to be raced.
+func rebuild_world_for_chapter() -> void:
+	for child in get_children():
+		if child.name == "Road" or child.name == "Strip" or child.name == "StartLine":
+			child.queue_free()
+	track_pts.clear()
+	track_tan.clear()
+	cum.clear()
+	build_track()
+	build_start_line()
+	# the guide/neon strips are added inside build_track, so refresh the line
+	var d := current_district()
+	_restyle_road(d)
+	build_city()
+	upgrade_sky()
+	repaint_ground()
+	dress_city()
+	build_barriers()
+	var p: Variant = player
+	if p != null:
+		var idx := index_at_distance(track_len - 3.0)
+		p.pos = track_pts[idx]
+		p.heading = atan2(track_tan[idx].x, track_tan[idx].z)
+		p.vel_heading = p.heading
+		p.prog = fposmod(cum[idx] - track_len, track_len)
+		p.seg = idx
+
+
+## Pale tyre smoke for drifts, distinct from the blue nitro puffs.
+func spawn_smoke(pos: Vector3) -> void:
+	var m := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.28
+	sm.height = 0.56
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.72, 0.70, 0.68, 0.30)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	sm.material = mat
+	m.mesh = sm
+	m.position = pos + Vector3(0, 0.28, 0)
+	add_child(m)
+	puffs.append({ "node": m, "life": 0.42 })

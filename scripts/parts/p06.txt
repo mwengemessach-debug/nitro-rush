@@ -20,6 +20,7 @@ func build_cars() -> void:
 		var lat := (0.5 if col == 0 else -0.5) * 5.0
 		cs.pos = track_pts[idx] + right_of(idx) * lat
 		cs.heading = atan2(track_tan[idx].x, track_tan[idx].z)
+		cs.vel_heading = cs.heading
 		cs.seg = idx
 		cs.lap = 0
 		cs.prog = fposmod(cum[idx] - track_len, track_len)

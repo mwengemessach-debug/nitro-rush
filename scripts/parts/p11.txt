@@ -16,6 +16,12 @@ func _input(event: InputEvent) -> void:
 			advance_dialogue()
 			get_viewport().set_input_as_handled()
 			return
+	if state == GState.GARAGE:
+		if event is InputEventKey and event.pressed and not event.echo:
+			garage_key(event.keycode)
+		elif (event is InputEventMouseButton or event is InputEventScreenTouch) and event.pressed:
+			garage_click(event.position)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_ESCAPE:
@@ -38,7 +44,7 @@ func _input(event: InputEvent) -> void:
 			restart()
 	if event is InputEventScreenTouch:
 		if state == GState.MENU:
-			start_race()
+			begin_story()
 		elif state == GState.FINISH:
 			restart()
 		else:

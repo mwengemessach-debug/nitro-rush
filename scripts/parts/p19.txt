@@ -1,0 +1,675 @@
+# ============================================================
+#  NITRO RUSH - part p19: FEEL PASS
+#  Everything the base game was missing next to Asphalt Nitro:
+#    * car-to-car contact, trading paint and TAKEDOWNS
+#    * walls that actually cost you speed
+#    * drift scoring with NICE / GOOD / PERFECT tiers
+#    * a career wallet, prizes and a four-line upgrade economy
+#    * a live minimap and a boost vignette
+#    * a HUD that reflows for any aspect ratio (phones included)
+# ============================================================
+
+const SAVE_PATH := "user://nitro_rush_career.json"
+const MONEY_START := 35000
+const PRIZE := [140000, 85000, 55000, 32000, 18000]
+
+const UPGRADES := [
+	{"id": "engine", "name": "ENGINE", "desc": "Top speed", "costs": [60000, 110000, 175000]},
+	{"id": "tyres", "name": "TYRES", "desc": "Steering", "costs": [45000, 85000, 140000]},
+	{"id": "nitro", "name": "NITRO", "desc": "Burn and refill", "costs": [50000, 95000, 155000]},
+	{"id": "weight", "name": "WEIGHT", "desc": "Acceleration", "costs": [40000, 78000, 130000]},
+]
+
+var career: Dictionary = {}
+var _hud_vp := Vector2.ZERO
+var _minimap_bounds := Rect2()
+var garage_rects := {}
+var _garage_msg := ""
+var _garage_msg_t := 0.0
+var _money_pop := 0.0
+var _money_pop_t := 0.0
+
+# ------------------------------------------------------------ career save
+func default_career() -> Dictionary:
+	return {
+		"money": MONEY_START,
+		"chapter": 0,
+		"upgrades": {"engine": 0, "tyres": 0, "nitro": 0, "weight": 0},
+		"best_lap": {},
+		"takedowns": 0,
+		"drift_total": 0,
+	}
+
+
+func load_career() -> void:
+	career = default_career()
+	if FileAccess.file_exists(SAVE_PATH):
+		var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+		if f != null:
+			var txt := f.get_as_text()
+			f.close()
+			var parsed: Variant = JSON.parse_string(txt)
+			if parsed is Dictionary:
+				var d: Dictionary = parsed
+				for k: String in d.keys():
+					career[k] = d[k]
+				var up: Variant = career.get("upgrades", {})
+				if not (up is Dictionary):
+					career["upgrades"] = {"engine": 0, "tyres": 0, "nitro": 0, "weight": 0}
+	chapter_index = clampi(int(career.get("chapter", 0)), 0, STORY["chapters"].size() - 1)
+
+
+func save_career() -> void:
+	career["chapter"] = chapter_index
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify(career))
+	f.close()
+
+
+func money() -> int:
+	return int(career.get("money", 0))
+
+
+func add_money(amount: int) -> void:
+	career["money"] = money() + amount
+	_money_pop = float(amount)
+	_money_pop_t = 1.3
+
+
+func upg(id: String) -> int:
+	var up: Dictionary = career.get("upgrades", {})
+	return int(up.get(id, 0))
+
+
+func upg_max(id: String) -> int:
+	for row: Dictionary in UPGRADES:
+		if str(row["id"]) == id:
+			var c: Array = row["costs"]
+			return c.size()
+	return 0
+
+
+func upg_cost(id: String) -> int:
+	var lvl := upg(id)
+	for row: Dictionary in UPGRADES:
+		if str(row["id"]) == id:
+			var c: Array = row["costs"]
+			if lvl >= c.size():
+				return -1
+			return int(c[lvl])
+	return -1
+
+
+## Returns "" on success, otherwise the reason it failed.
+func buy_upgrade(id: String) -> String:
+	var cost := upg_cost(id)
+	if cost < 0:
+		return "MAXED"
+	if money() < cost:
+		return "NOT ENOUGH"
+	var up: Dictionary = career.get("upgrades", {})
+	up[id] = upg(id) + 1
+	career["upgrades"] = up
+	career["money"] = money() - cost
+	save_career()
+	play_action("res://assets/sfx/reward.wav", -8.0, 1.15)
+	flash("%s UPGRADED" % id.to_upper(), 1.0)
+	return ""
+
+
+# ------------------------------------------------------------ derived stats
+func top_speed() -> float:
+	return MAX_SPEED * (1.0 + 0.05 * float(upg("engine")))
+
+
+func nitro_speed_of() -> float:
+	return NITRO_SPEED * (1.0 + 0.05 * float(upg("engine")))
+
+
+func accel_mul() -> float:
+	return 1.0 + 0.07 * float(upg("weight"))
+
+
+func turn_mul() -> float:
+	return 1.0 + 0.08 * float(upg("tyres"))
+
+
+func nitro_drain_mul() -> float:
+	return 1.0 - 0.12 * float(upg("nitro"))
+
+
+func nitro_fill_mul() -> float:
+	return 1.0 + 0.18 * float(upg("nitro"))
+
+
+func format_money(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	var c := 0
+	for i in range(s.length() - 1, -1, -1):
+		out = s[i] + out
+		c += 1
+		if c % 3 == 0 and i > 0:
+			out = "," + out
+	return ("-" if n < 0 else "") + "UGX " + out
+
+
+# ------------------------------------------------------------ car contact
+## Pushes overlapping cars apart, trades speed and decides takedowns.
+func resolve_contacts(delta: float) -> void:
+	var min_sep := 2.35
+	for i in cars.size():
+		var a: CarState = cars[i]
+		if a.stun > 0.0:
+			a.stun = maxf(0.0, a.stun - delta)
+		for j in range(i + 1, cars.size()):
+			var b: CarState = cars[j]
+			var d: Vector3 = b.pos - a.pos
+			d.y = 0.0
+			var dist := d.length()
+			if dist > min_sep or dist < 0.0001:
+				continue
+			var n := d / dist
+			var push := (min_sep - dist) * 0.5
+			a.pos -= n * push
+			b.pos += n * push
+			# closing speed along the contact normal
+			var va: Vector3 = Vector3(sin(a.heading), 0.0, cos(a.heading)) * a.speed
+			var vb: Vector3 = Vector3(sin(b.heading), 0.0, cos(b.heading)) * b.speed
+			var rel: float = (va - vb).dot(n)
+			# both lose a little momentum - trading paint costs you
+			a.speed *= 0.985
+			b.speed *= 0.985
+			if rel > 4.0 and a.speed > b.speed + 6.0 and b.stun <= 0.0:
+				takedown(b, a)
+			elif rel < -4.0 and b.speed > a.speed + 6.0 and a.stun <= 0.0:
+				takedown(a, b)
+
+
+func takedown(victim: CarState, by: CarState) -> void:
+	victim.stun = 1.2
+	victim.speed *= 0.55
+	victim.heading += randf_range(-0.55, 0.55)
+	victim.drifting = false
+	victim.drift_score = 0.0
+	shake = maxf(shake, 0.55)
+	spawn_puff(victim.pos)
+	if by.is_player:
+		var bonus := 15000
+		career["takedowns"] = int(career.get("takedowns", 0)) + 1
+		add_money(bonus)
+		flash("TAKEDOWN!  +%s" % format_money(bonus), 1.3)
+		play_action("res://assets/sfx/crash.wav", -4.0)
+		save_career()
+	elif victim.is_player:
+		flash("TAKEN OUT", 1.3)
+		play_action("res://assets/sfx/crash.wav", -3.0)
+
+
+## Called from advance() when the road edge clamps a car.
+func wall_hit(c: CarState, delta: float) -> void:
+	c.speed *= 1.0 - clampf(2.6 * delta, 0.0, 0.45)
+	if c.into_wall > 0.45:
+		c.wall_t += delta
+		if c.is_player:
+			shake = maxf(shake, 0.35)
+			if c.wall_t > 0.7:
+				c.wall_t = 0.0
+				play_action("res://assets/sfx/crash.wav", -10.0)
+	elif c.is_player:
+		shake = maxf(shake, 0.12)
+
+
+# ------------------------------------------------------------ drift scoring
+func drift_tier(score: float) -> int:
+	if score >= 300.0:
+		return 3
+	if score >= 170.0:
+		return 2
+	if score >= 80.0:
+		return 1
+	return 0
+
+
+func drift_tier_name(t: int) -> String:
+	match t:
+		3:
+			return "PERFECT DRIFT"
+		2:
+			return "GOOD DRIFT"
+		1:
+			return "NICE DRIFT"
+	return "DRIFT"
+
+
+## Converts a finished drift into money and a nitro payout.
+func bank_drift(p: CarState) -> void:
+	if p.drift_score <= 1.0:
+		p.drift_score = 0.0
+		return
+	var tier := drift_tier(p.drift_score)
+	var payout := int(p.drift_score * 9.0) * maxi(1, tier)
+	p.nitro = min(1.0, p.nitro + 0.06 * float(tier))
+	career["drift_total"] = int(career.get("drift_total", 0)) + int(p.drift_score)
+	add_money(payout)
+	flash("%s  +%s" % [drift_tier_name(tier), format_money(payout)], 1.1)
+	if tier >= 2:
+		shake = maxf(shake, 0.3)
+	play_action("res://assets/sfx/tire_skid_loop.wav", -8.0, 1.0 + 0.1 * float(tier))
+	p.drift_score = 0.0
+
+
+# ------------------------------------------------------------ minimap
+func _compute_track_bounds() -> void:
+	if _minimap_bounds.size != Vector2.ZERO:
+		return
+	var mn := Vector2(1e9, 1e9)
+	var mx := Vector2(-1e9, -1e9)
+	for pt in track_pts:
+		mn.x = minf(mn.x, pt.x)
+		mn.y = minf(mn.y, pt.z)
+		mx.x = maxf(mx.x, pt.x)
+		mx.y = maxf(mx.y, pt.z)
+	_minimap_bounds = Rect2(mn, mx - mn)
+
+
+func _minimap_point(world: Vector3, box: Rect2) -> Vector2:
+	var b := _minimap_bounds
+	var s := minf(box.size.x / maxf(b.size.x, 1.0), box.size.y / maxf(b.size.y, 1.0))
+	return Vector2(
+		box.position.x + (world.x - b.position.x) * s + (box.size.x - b.size.x * s) * 0.5,
+		box.position.y + (world.z - b.position.y) * s + (box.size.y - b.size.y * s) * 0.5)
+
+
+func draw_minimap(c: Control) -> void:
+	if track_pts.size() < 4 or player == null:
+		return
+	_compute_track_bounds()
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var box := Rect2(vp.x - 190.0 * s, 20.0 * s, 170.0 * s, 130.0 * s)
+	c.draw_rect(box.grow(6.0 * s), Color(0, 0, 0, 0.45))
+	c.draw_rect(box.grow(6.0 * s), Color(1, 1, 1, 0.18), false, 1.5 * s)
+	var step := maxi(1, n_pts / 90)
+	var prev := _minimap_point(track_pts[0], box)
+	for i in range(step, n_pts + step, step):
+		var cur := _minimap_point(track_pts[i % n_pts], box)
+		c.draw_line(prev, cur, Color(0.75, 0.85, 1.0, 0.55), maxf(1.5, 2.0 * s))
+		prev = cur
+	for car: CarState in cars:
+		var q := _minimap_point(car.pos, box)
+		if car.is_player:
+			c.draw_circle(q, 5.0 * s, Color(1.0, 0.85, 0.15))
+			c.draw_circle(q, 2.4 * s, Color(0.1, 0.1, 0.1))
+		else:
+			c.draw_circle(q, 3.4 * s, Color(1.0, 0.28, 0.42, 0.95))
+
+
+# ------------------------------------------------------------ extra HUD paint
+func draw_boost_vignette(c: Control) -> void:
+	if player == null:
+		return
+	var active := nitro_held() and player.nitro > 0.0 and state == GState.RACE
+	if not active:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var w := 90.0 * s
+	var blue := Color(0.25, 0.6, 1.0, 0.20)
+	var edge := Color(0.25, 0.6, 1.0, 0.0)
+	for i in 4:
+		var a := blue
+		a.a = blue.a * (1.0 - float(i) * 0.22)
+		var t := float(i) * w * 0.34
+		c.draw_rect(Rect2(0, 0, vp.x, t), Color(0, 0, 0, 0))
+		c.draw_rect(Rect2(0, 0, t + 4.0, vp.y), a)
+		c.draw_rect(Rect2(vp.x - t - 4.0, 0, t + 4.0, vp.y), a)
+	edge.a = 0.01
+
+
+func draw_drift_readout(c: Control) -> void:
+	if player == null or not player.drifting or player.drift_score < 1.0:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var tier := drift_tier(player.drift_score)
+	var col := Color(0.55, 0.85, 1.0)
+	if tier == 2:
+		col = Color(1.0, 0.82, 0.2)
+	elif tier == 3:
+		col = Color(1.0, 0.42, 0.75)
+	var txt := "%s  %d" % [drift_tier_name(tier), int(player.drift_score)]
+	var f: Font = ThemeDB.fallback_font
+	c.draw_string(f, Vector2(vp.x * 0.5 - 150.0 * s, vp.y * 0.28), txt,
+		HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s, int(30.0 * s), col)
+
+
+func draw_money_pop(c: Control) -> void:
+	if _money_pop_t <= 0.0:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var a := clampf(_money_pop_t / 1.3, 0.0, 1.0)
+	var rise := (1.0 - a) * 26.0 * s
+	var col := Color(0.35, 1.0, 0.55, a)
+	var txt := "+" + format_money(int(_money_pop))
+	c.draw_string(ThemeDB.fallback_font,
+		Vector2(vp.x * 0.5 - 160.0 * s, vp.y * 0.80 - rise), txt,
+		HORIZONTAL_ALIGNMENT_CENTER, 320.0 * s, int(26.0 * s), col)
+
+
+func tick_money(delta: float) -> void:
+	if _money_pop_t > 0.0:
+		_money_pop_t = maxf(0.0, _money_pop_t - delta)
+	if _garage_msg_t > 0.0:
+		_garage_msg_t = maxf(0.0, _garage_msg_t - delta)
+
+
+# ------------------------------------------------------------ garage screen
+func open_garage() -> void:
+	state = GState.GARAGE
+	state_t = 0.0
+	# the HUD labels are siblings drawn after the painter, so they have to be
+	# hidden explicitly or the menu title sits on top of the garage
+	for l: Label in [title_lbl, sub_lbl, hint_lbl, speed_lbl, lap_lbl, pos_lbl,
+			time_lbl, result_lbl, count_lbl, paused_lbl]:
+		if l != null:
+			l.visible = false
+	save_career()
+
+
+func close_garage() -> void:
+	var chapters: Array = STORY["chapters"]
+	var won_all := chapter_index >= chapters.size() - 1
+	save_career()
+	garage_rects.clear()
+	if won_all:
+		chapter_index = 0
+		career["money"] = money()
+		save_career()
+	state = GState.MENU
+	build_cars()
+	title_lbl.text = STORY["title"]
+	title_lbl.visible = true
+	sub_lbl.visible = true
+	hint_lbl.visible = true
+	speed_lbl.visible = true
+	lap_lbl.visible = true
+	pos_lbl.visible = true
+	time_lbl.visible = true
+	result_lbl.visible = false
+	count_lbl.visible = false
+	sub_lbl.text = "K A M P A L A"
+
+
+func layout_garage(vp: Vector2) -> void:
+	garage_rects.clear()
+	var s := vp.y / 720.0
+	var row_h := 84.0 * s
+	var top := vp.y * 0.30
+	for i in UPGRADES.size():
+		garage_rects["up%d" % i] = Rect2(vp.x * 0.5 - 300.0 * s, top + float(i) * (row_h + 14.0 * s), 600.0 * s, row_h)
+	garage_rects["go"] = Rect2(vp.x * 0.5 - 220.0 * s, top + 4.0 * (row_h + 14.0 * s) + 24.0 * s, 440.0 * s, 72.0 * s)
+
+
+func draw_garage(c: Control) -> void:
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	layout_garage(vp)
+	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.03, 0.06, 0.82))
+	var f: Font = ThemeDB.fallback_font
+	var ch := current_chapter()
+	var header := "GARAGE  -  after \"%s\"" % str(ch["title"])
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.15), header,
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(30.0 * s), Color(0.85, 0.92, 1.0))
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.21), format_money(money()),
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(40.0 * s), Color(0.35, 1.0, 0.55))
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.255),
+		"Tap a part to buy  \u2022  1-4 on keyboard  \u2022  SPACE to race",
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(18.0 * s), Color(1, 1, 1, 0.55))
+	for i in UPGRADES.size():
+		var row: Dictionary = UPGRADES[i]
+		var id := str(row["id"])
+		var r: Rect2 = garage_rects["up%d" % i]
+		var lvl := upg(id)
+		var mx := upg_max(id)
+		c.draw_rect(r, Color(0.10, 0.14, 0.22, 0.92))
+		c.draw_rect(r, Color(0.35, 0.55, 0.85, 0.55), false, 1.5 * s)
+		c.draw_string(f, r.position + Vector2(20.0 * s, 34.0 * s), str(row["name"]),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, int(24.0 * s), Color(1, 1, 1))
+		c.draw_string(f, r.position + Vector2(20.0 * s, 62.0 * s), str(row["desc"]),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, int(16.0 * s), Color(1, 1, 1, 0.55))
+		# level pips
+		for k in mx:
+			var pr := Rect2(r.position + Vector2(210.0 * s + float(k) * 28.0 * s, 34.0 * s), Vector2(20.0 * s, 20.0 * s))
+			var on := k < lvl
+			c.draw_rect(pr, Color(0.35, 1.0, 0.6) if on else Color(1, 1, 1, 0.18))
+		var cost := upg_cost(id)
+		var label := "MAX" if cost < 0 else format_money(cost)
+		var col := Color(1, 1, 1, 0.35)
+		if cost >= 0:
+			col = Color(0.35, 1.0, 0.55) if money() >= cost else Color(1.0, 0.45, 0.45)
+		c.draw_string(f, r.position + Vector2(r.size.x - 220.0 * s, 52.0 * s), label,
+			HORIZONTAL_ALIGNMENT_RIGHT, 195.0 * s, int(22.0 * s), col)
+	var go: Rect2 = garage_rects["go"]
+	c.draw_rect(go, Color(1.0, 0.72, 0.15, 0.92))
+	c.draw_string(f, go.position + Vector2(0, go.size.y * 0.68), "RACE THE NEXT CHAPTER",
+		HORIZONTAL_ALIGNMENT_CENTER, go.size.x, int(26.0 * s), Color(0.05, 0.05, 0.1))
+	if _garage_msg_t > 0.0:
+		c.draw_string(f, Vector2(vp.x * 0.5 - 300.0 * s, vp.y * 0.93), _garage_msg,
+			HORIZONTAL_ALIGNMENT_CENTER, 600.0 * s, int(24.0 * s), Color(1.0, 0.5, 0.5))
+
+
+func garage_msg(txt: String) -> void:
+	_garage_msg = txt
+	_garage_msg_t = 1.6
+
+
+func garage_click(pos: Vector2) -> void:
+	layout_garage(get_viewport().get_visible_rect().size)
+	if garage_rects.get("go", Rect2()).has_point(pos):
+		close_garage()
+		return
+	for i in UPGRADES.size():
+		if (garage_rects["up%d" % i] as Rect2).has_point(pos):
+			try_buy(str((UPGRADES[i] as Dictionary)["id"]))
+			return
+
+
+func try_buy(id: String) -> void:
+	var err := buy_upgrade(id)
+	if err != "":
+		garage_msg(err)
+		play_action("res://assets/sfx/countdown_beep.wav", -14.0, 0.7)
+
+
+func garage_key(keycode: int) -> bool:
+	if state != GState.GARAGE:
+		return false
+	match keycode:
+		KEY_1, KEY_2, KEY_3, KEY_4:
+			try_buy(str((UPGRADES[keycode - KEY_1] as Dictionary)["id"]))
+			return true
+		KEY_SPACE, KEY_ENTER, KEY_ESCAPE:
+			close_garage()
+			return true
+	return true
+
+
+# ------------------------------------------------------------ responsive HUD
+## Re-anchors every HUD label for the current viewport. The base game
+## hard-coded 1280x720, which put the speedo off-screen on a phone.
+func layout_hud(vp: Vector2) -> void:
+	_hud_vp = vp
+	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	var pad := 24.0 * s
+	if speed_lbl != null:
+		speed_lbl.add_theme_font_size_override("font_size", int(34.0 * s))
+		speed_lbl.size = Vector2(220.0 * s, 46.0 * s)
+		speed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		speed_lbl.position = Vector2(vp.x - 220.0 * s - pad - 200.0 * s, vp.y - 62.0 * s - 12.0 * s)
+	if lap_lbl != null:
+		lap_lbl.add_theme_font_size_override("font_size", int(24.0 * s))
+		lap_lbl.position = Vector2(pad, vp.y - 56.0 * s)
+	if pos_lbl != null:
+		pos_lbl.add_theme_font_size_override("font_size", int(28.0 * s))
+		pos_lbl.position = Vector2(pad, pad)
+	if time_lbl != null:
+		# top centre, clear of both the position readout and the minimap
+		time_lbl.add_theme_font_size_override("font_size", int(32.0 * s))
+		time_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		time_lbl.size = Vector2(300.0 * s, 44.0 * s)
+		time_lbl.position = Vector2(vp.x * 0.5 - 150.0 * s, pad)
+	if title_lbl != null:
+		title_lbl.add_theme_font_size_override("font_size", int(74.0 * s))
+		title_lbl.position.y = 140.0 * s
+	if sub_lbl != null:
+		sub_lbl.add_theme_font_size_override("font_size", int(30.0 * s))
+		sub_lbl.position.y = 220.0 * s
+	if hint_lbl != null:
+		hint_lbl.add_theme_font_size_override("font_size", int(22.0 * s))
+		hint_lbl.position.y = 300.0 * s
+	if flash_lbl != null:
+		flash_lbl.add_theme_font_size_override("font_size", int(34.0 * s))
+		flash_lbl.position.y = vp.y * 0.185
+	if count_lbl != null:
+		count_lbl.add_theme_font_size_override("font_size", int(110.0 * s))
+		count_lbl.position.y = vp.y * 0.42
+
+
+func hud_check_resize() -> void:
+	var vp := get_viewport().get_visible_rect().size
+	if vp != _hud_vp:
+		layout_hud(vp)
+
+
+# ------------------------------------------------------------ barriers
+## Low concrete barriers with a glowing top rail, hard against the line the
+## physics already clamps cars to. Without these the invisible wall feel
+## arbitrary; with them a scrape reads as a scrape.
+var _barrier_node: Node3D = null
+
+
+func build_barriers() -> void:
+	if _barrier_node != null and is_instance_valid(_barrier_node):
+		_barrier_node.queue_free()
+	_barrier_node = Node3D.new()
+	_barrier_node.name = "Barriers"
+	add_child(_barrier_node)
+	# Concrete, deliberately independent of the district palette: the wall has
+	# to read against both the dark tarmac and the brown ground, and the rail
+	# has to contrast with the neon strip it sits on rather than match it.
+	var wall_col := Color(0.58, 0.58, 0.62)
+	var rail_col := Color(1.0, 0.86, 0.42)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = wall_col
+	mat.roughness = 0.92
+	mat.emission_enabled = true
+	mat.emission = wall_col.darkened(0.6)
+	mat.emission_energy_multiplier = 0.25
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(mat)
+	var h := 1.05
+	for side in [-1.0, 1.0]:
+		var inset: float = ROAD_HALF - 0.15
+		for i in n_pts:
+			var j := (i + 1) % n_pts
+			var oi: Vector3 = right_of(i) * side * inset
+			var oj: Vector3 = right_of(j) * side * inset
+			var a0: Vector3 = track_pts[i] + oi
+			var a1: Vector3 = track_pts[i] + oi + Vector3(0, h, 0)
+			var b0: Vector3 = track_pts[j] + oj
+			var b1: Vector3 = track_pts[j] + oj + Vector3(0, h, 0)
+			st.set_normal(Vector3(-side, 0.0, 0.0))
+			st.add_vertex(a0)
+			st.add_vertex(b0)
+			st.add_vertex(b1)
+			st.add_vertex(a0)
+			st.add_vertex(b1)
+			st.add_vertex(a1)
+	var walls := MeshInstance3D.new()
+	walls.mesh = st.commit()
+	_barrier_node.add_child(walls)
+	# glowing rail on top of each barrier
+	var rail := StandardMaterial3D.new()
+	rail.albedo_color = rail_col
+	rail.emission_enabled = true
+	rail.emission = rail_col
+	rail.emission_energy_multiplier = 2.6
+	rail.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for side in [-1.0, 1.0]:
+		var st2 := SurfaceTool.new()
+		st2.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st2.set_material(rail)
+		var inset: float = ROAD_HALF - 0.15
+		for i in n_pts:
+			var j := (i + 1) % n_pts
+			var oi: Vector3 = right_of(i) * side * inset
+			var oj: Vector3 = right_of(j) * side * inset
+			var ai0: Vector3 = track_pts[i] + oi + Vector3(0, h, 0)
+			var ai1: Vector3 = track_pts[i] + oi + Vector3(0, h + 0.16, 0)
+			var bj0: Vector3 = track_pts[j] + oj + Vector3(0, h, 0)
+			var bj1: Vector3 = track_pts[j] + oj + Vector3(0, h + 0.16, 0)
+			st2.set_normal(Vector3(-side, 0.0, 0.0))
+			st2.add_vertex(ai0)
+			st2.add_vertex(bj0)
+			st2.add_vertex(bj1)
+			st2.add_vertex(ai0)
+			st2.add_vertex(bj1)
+			st2.add_vertex(ai1)
+		var rm := MeshInstance3D.new()
+		rm.mesh = st2.commit()
+		_barrier_node.add_child(rm)
+
+
+# ------------------------------------------------------------ per-chapter world
+## The base game generated the circuit exactly once, at boot, so every chapter
+## reused Katwe's width and layout. This tears the circuit down and rebuilds it
+## for the district about to be raced.
+func rebuild_world_for_chapter() -> void:
+	for child in get_children():
+		if child.name == "Road" or child.name == "Strip" or child.name == "StartLine":
+			child.queue_free()
+	track_pts.clear()
+	track_tan.clear()
+	cum.clear()
+	build_track()
+	build_start_line()
+	# the guide/neon strips are added inside build_track, so refresh the line
+	var d := current_district()
+	_restyle_road(d)
+	build_city()
+	upgrade_sky()
+	repaint_ground()
+	dress_city()
+	build_barriers()
+	var p: Variant = player
+	if p != null:
+		var idx := index_at_distance(track_len - 3.0)
+		p.pos = track_pts[idx]
+		p.heading = atan2(track_tan[idx].x, track_tan[idx].z)
+		p.vel_heading = p.heading
+		p.prog = fposmod(cum[idx] - track_len, track_len)
+		p.seg = idx
+
+
+## Pale tyre smoke for drifts, distinct from the blue nitro puffs.
+func spawn_smoke(pos: Vector3) -> void:
+	var m := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.28
+	sm.height = 0.56
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.72, 0.70, 0.68, 0.30)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	sm.material = mat
+	m.mesh = sm
+	m.position = pos + Vector3(0, 0.28, 0)
+	add_child(m)
+	puffs.append({ "node": m, "life": 0.42 })
