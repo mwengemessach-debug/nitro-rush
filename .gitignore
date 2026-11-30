@@ -1,0 +1,6 @@
+.godot/
+builds/
+*.apk
+debug.keystore
+import.log
+export.log
