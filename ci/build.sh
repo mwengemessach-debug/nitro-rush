@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$GITHUB_WORKSPACE"
 
-# NITRO RUSH - cloud build script (called by .github/workflows/build-android.yml)
+# sdkmanager is NOT on PATH by default on GitHub runners - use full path
+SDKMGR="/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager"
+if [ ! -x "$SDKMGR" ]; then
+  SDKMGR="$(command -v sdkmanager || true)"
+fi
+
 echo "=== [1/7] Android SDK packages ==="
-yes | sdkmanager --licenses > /dev/null || true
-sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+"$SDKMGR" "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null
 
 echo "=== [2/7] Godot 4.3 editor ==="
 wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
@@ -18,25 +24,26 @@ unzip -o -q Godot_v4.3-stable_export_templates.tpz -d /tmp/templates
 cp /tmp/templates/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
 
 echo "=== [4/7] Debug keystore ==="
-keytool -genkeypair -keystore "$GITHUB_WORKSPACE/ci/debug.keystore" -alias androiddebugkey \
+mkdir -p ci
+keytool -genkeypair -keystore "$PWD/ci/debug.keystore" -alias androiddebugkey \
   -storepass android -keypass android -keyalg RSA -keysize 2048 \
   -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 
 echo "=== [5/7] Godot editor settings + export preset ==="
-sed -i "s|^keystore/debug=\"\"|keystore/debug=\"$GITHUB_WORKSPACE/ci/debug.keystore\"|" export_presets.cfg
-sed -i "s|^keystore/debug_user=\"\"|keystore/debug_user=\"androiddebugkey\"|" export_presets.cfg
-sed -i "s|^keystore/debug_password=\"\"|keystore/debug_password=\"android\"|" export_presets.cfg
+sed -i 's|^keystore/debug=""|keystore/debug="'"$PWD"'/ci/debug.keystore"|' export_presets.cfg
+sed -i 's|^keystore/debug_user=""|keystore/debug_user="androiddebugkey"|' export_presets.cfg
+sed -i 's|^keystore/debug_password=""|keystore/debug_password="android"|' export_presets.cfg
 mkdir -p "$HOME/.config/godot"
 {
-  echo "[gd_resource type=\"EditorSettings\" format=3]"
-  echo ""
-  echo "[resource]"
-  echo "export/android/android_sdk_path = \"/usr/local/lib/android/sdk\""
+  echo '[gd_resource type="EditorSettings" format=3]'
+  echo ''
+  echo '[resource]'
+  echo 'export/android/android_sdk_path = "/usr/local/lib/android/sdk"'
   echo "export/android/java_sdk_path = \"$JAVA_HOME\""
-  echo "export/android/keystore/debug = \"$GITHUB_WORKSPACE/ci/debug.keystore\""
-  echo "export/android/keystore/debug_user = \"androiddebugkey\""
-  echo "export/android/keystore/debug_password = \"android\""
-  echo "export/android/shutdown_adb_on_exit = true"
+  echo "export/android/keystore/debug = \"$PWD/ci/debug.keystore\""
+  echo 'export/android/keystore/debug_user = "androiddebugkey"'
+  echo 'export/android/keystore/debug_password = "android"'
+  echo 'export/android/shutdown_adb_on_exit = true'
 } > "$HOME/.config/godot/editor_settings-4.tres"
 cp "$HOME/.config/godot/editor_settings-4.tres" "$HOME/.config/godot/editor_settings-4.3.tres"
 
@@ -55,7 +62,7 @@ API="https://api.github.com/repos/$GITHUB_REPOSITORY"
 UP="https://uploads.github.com/repos/$GITHUB_REPOSITORY"
 AUTH="Authorization: token $GITHUB_TOKEN"
 
-OLD_ID=$(curl -sf -H "$AUTH" "$API/releases/tags/latest" | jq -r ".id // empty" || true)
+OLD_ID=$(curl -sf -H "$AUTH" "$API/releases/tags/latest" | jq -r '.id // empty' || true)
 if [ -n "$OLD_ID" ]; then
   curl -sf -X DELETE -H "$AUTH" "$API/releases/$OLD_ID" || true
   curl -sf -X DELETE -H "$AUTH" "$API/git/refs/tags/latest" || true
@@ -64,7 +71,7 @@ fi
 REL_ID=$(curl -sf -X POST -H "$AUTH" -H "Accept: application/vnd.github.v3+json" \
   "$API/releases" \
   -d '{"tag_name":"latest","target_commitish":"main","name":"Nitro Rush APK","prerelease":true}' \
-  | jq -r ".id")
+  | jq -r '.id')
 
 curl -sf -X POST -H "$AUTH" -H "Content-Type: application/vnd.android.package-archive" \
   --data-binary @builds/NitroRush.apk \
