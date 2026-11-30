@@ -1,0 +1,25 @@
+
+# ============================================================
+#  Audio: procedural engine hum + nitro whoosh
+# ============================================================
+func build_audio() -> void:
+	var sr := 22050
+	var n := sr * 2
+	var bytes := PackedByteArray()
+	bytes.resize(n * 2)
+	for i in n:
+		var t := float(i) / sr
+		var ph := fmod(t * 65.0, 1.0)
+		var v := int(clamp((1.0 - ph) * 0.35 + sin(TAU * ph * 2.0) * 0.12, -1.0, 1.0) * 20000)
+		bytes.encode_s16(i * 2, v)
+		bytes.encode_s16(i * 2 + 1, v)
+	var eng := AudioStreamWAV.new()
+	eng.format = AudioStreamWAV.FORMAT_16_BITS
+	eng.mix_rate = sr
+	eng.stereo = true
+	eng.data = bytes
+	audio_engine = AudioStreamPlayer.new()
+	audio_engine.stream = eng
+	audio_engine.volume_db = -30.0
+	add_child(audio_engine)
+	audio_engine.play()

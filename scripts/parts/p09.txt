@@ -1,0 +1,48 @@
+
+	title_lbl = make_label("NITRO RUSH", 72, Color(0.3, 0.9, 1.0))
+	title_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	title_lbl.position.y = 140
+	add_child(title_lbl)
+	sub_lbl = make_label("Drift to charge nitro  •  Boost past rivals", 22, Color(1, 1, 1, 0.85))
+	sub_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	sub_lbl.position.y = 220
+	add_child(sub_lbl)
+	hint_lbl = make_label("Press SPACE or tap the screen to race", 26, Color(1, 0.4, 0.6))
+	hint_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	hint_lbl.position.y = 330
+	add_child(hint_lbl)
+	count_lbl = make_label("", 120, Color(1, 1, 1))
+	count_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	count_lbl.visible = false
+	add_child(count_lbl)
+	flash_lbl = make_label("", 34, Color(0.4, 1.0, 1.0))
+	flash_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	flash_lbl.position.y = 380
+	flash_lbl.visible = false
+	add_child(flash_lbl)
+	result_lbl = make_label("", 40, Color(1, 1, 1))
+	result_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	result_lbl.visible = false
+	add_child(result_lbl)
+	paused_lbl = make_label("PAUSED — ESC to resume", 34, Color(1, 1, 1))
+	paused_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	paused_lbl.visible = false
+	add_child(paused_lbl)
+	speed_lbl = make_label("", 30, Color(1, 1, 1))
+	speed_lbl.position = Vector2(1120, 640)
+	add_child(speed_lbl)
+	lap_lbl = make_label("", 22, Color(1, 1, 1, 0.9))
+	lap_lbl.position = Vector2(30, 660)
+	add_child(lap_lbl)
+	pos_lbl = make_label("", 24, Color(1, 0.85, 0.3))
+	pos_lbl.position = Vector2(30, 20)
+	add_child(pos_lbl)
+	time_lbl = make_label("", 22, Color(1, 1, 1, 0.9))
+	time_lbl.position = Vector2(1020, 20)
+	add_child(time_lbl)
+
+func hud_paint(c: Control) -> void:
+	if state == GState.RACE or state == GState.COUNTDOWN:
+		draw_touch_buttons(c)
+		if player != null:
+			draw_nitro_meter(c, player)

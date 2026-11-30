@@ -1,0 +1,45 @@
+
+	var n2 := int(sr * 1.2)
+	var b2 := PackedByteArray()
+	b2.resize(n2 * 2)
+	var lp := 0.0
+	for i in n2:
+		var t := float(i) / sr
+		var xw := randf_range(-1.0, 1.0)
+		lp += (xw - lp) * 0.18
+		var env: float = clamp(1.0 - t / 1.2, 0.0, 1.0)
+		var v := int(lp * env * 16000)
+		b2.encode_s16(i * 2, v)
+		b2.encode_s16(i * 2 + 1, v)
+	var whoosh := AudioStreamWAV.new()
+	whoosh.format = AudioStreamWAV.FORMAT_16_BITS
+	whoosh.mix_rate = sr
+	whoosh.stereo = true
+	whoosh.data = b2
+	audio_nitro = AudioStreamPlayer.new()
+	audio_nitro.stream = whoosh
+	audio_nitro.volume_db = -8.0
+	add_child(audio_nitro)
+
+# ============================================================
+#  HUD labels
+# ============================================================
+func make_label(text: String, size: int, color: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	l.add_theme_constant_override("shadow_offset_x", 2)
+	l.add_theme_constant_override("shadow_offset_y", 2)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
+	l.add_theme_constant_override("outline_size", 6)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+func build_hud() -> void:
+	painter = HUDPainter.new()
+	painter.set_anchors_preset(Control.PRESET_FULL_RECT)
+	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	painter.paint_cb = Callable(self, "hud_paint")
+	add_child(painter)
