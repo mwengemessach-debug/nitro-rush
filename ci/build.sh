@@ -86,6 +86,20 @@ if [ ! -f builds/NitroRush.apk ]; then
 fi
 ls -la builds/
 
+echo "=== [6b/7] Web export (same source, wasm) ==="
+mkdir -p builds/web
+set +e
+./Godot_v4.3-stable_linux.x86_64 --headless --export-release "Web" builds/web/index.html 2>&1 | tail -5
+WEB_RC=${PIPESTATUS[0]}
+set -e
+if [ -f builds/web/index.html ] && [ -f builds/web/index.pck ]; then
+  (cd builds/web && zip -q -r ../nitrorush-web.zip .)
+  ls -la builds/nitrorush-web.zip
+else
+  # a broken web build must not block the phone build shipping
+  echo "!!! WEB EXPORT FAILED (rc=$WEB_RC) - skipping the web asset"
+fi
+
 echo "=== [7/7] Publish APK to GitHub Releases ==="
 API="https://api.github.com/repos/$GITHUB_REPOSITORY"
 UP="https://uploads.github.com/repos/$GITHUB_REPOSITORY"
@@ -105,6 +119,17 @@ REL_ID=$(curl -sf -X POST -H "$AUTH" -H "Accept: application/vnd.github.v3+json"
 curl -sf -X POST -H "$AUTH" -H "Content-Type: application/vnd.android.package-archive" \
   --data-binary @builds/NitroRush.apk \
   "$UP/releases/$REL_ID/assets?name=NitroRush.apk"
+
+# The web build is uploaded too. This release is recreated from scratch on
+# every push, so anything uploaded by hand disappears -- it has to be built
+# here or it is not really published.
+if [ -f builds/nitrorush-web.zip ]; then
+  curl -sf -X POST -H "$AUTH" -H "Content-Type: application/zip" \
+    --data-binary @builds/nitrorush-web.zip \
+    "$UP/releases/$REL_ID/assets?name=nitrorush-web.zip"
+  echo ""
+  echo "web build published: nitrorush-web.zip"
+fi
 
 echo ""
 echo "DONE - NitroRush.apk published to GitHub Releases."
