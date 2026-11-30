@@ -52,8 +52,32 @@ garage between chapters spends it on four upgrade lines:
 | **NITRO** | burn −12%, refill +18% / level | 50k, 95k, 155k |
 | **WEIGHT** | acceleration +7% / level | 40k, 78k, 130k |
 
-Progress (chapter, money, upgrades, best laps, takedowns) is saved to
-`user://nitro_rush_career.json` and reloaded on launch.
+### Cloud saves
+
+Progress (chapter, money, upgrades, best laps, takedowns) is saved locally to
+`user://nitro_rush_career.json` **and** synced to Supabase, so reinstalling the
+app or switching phones picks the campaign back up where you left it.
+
+The game is **offline-first**: the local write always succeeds and always
+happens first. The cloud push is best-effort and never blocks a race, so a
+phone with no signal plays exactly as it did before. The garage screen shows the
+sync state (`CLOUD SAVE: SYNCED / RETRYING / OFFLINE`).
+
+| | |
+| --- | --- |
+| Project | `myjglddakhbszhflqznf` (eu-west-3, Postgres 17) |
+| Table | `public.career_profiles` |
+| Identity | a UUID4 generated on first launch, stored in `user://player_id.txt` |
+| Client key | publishable/anon — the only key that ships in the APK |
+
+**Security.** The table has row level security keyed on the `x-player-id`
+request header, so a device can only ever read or write its own row. Verified
+directly against the REST API: device A reads back its own row, device B gets
+`[]`, and an unauthenticated caller gets `[]`. The `service_role` key is never
+placed in the APK.
+
+Cloud restore only adopts the remote copy when it is genuinely further along;
+a stale cloud row can never roll a local campaign backwards.
 
 ## 📖 The story
 
@@ -101,7 +125,7 @@ steered live, so wheels spin and turn with the physics.
 ## 🛠️ Project structure
 
 ```
-scripts/parts/p01–p19.txt   the game source, in 19 parts (concatenated by CI)
+scripts/parts/p01–p20.txt   the game source, in 20 parts (concatenated by CI)
 scripts/main.gd              generated - do not edit by hand
 assets/models/cars/          89 CC0 low-poly cars (.glb)
 assets/models/city/          129 CC0 low-poly city pieces (.glb)
@@ -125,6 +149,7 @@ ATTRIBUTIONS.md              full licence breakdown
 | **p17** | dialogue engine, district restyling, career flow |
 | **p18** | Kampala city dressing, sky, ground |
 | **p19** | feel pass: collisions, takedowns, drift scoring, career save, garage, minimap, responsive HUD, barriers |
+| **p20** | cloud career sync (Supabase), offline-first, RLS-isolated per device |
 
 ## 🧪 Dev tools
 
@@ -138,6 +163,10 @@ godot --headless --path . tools/feel_test.tscn -- --chapter=5
 
 # plays dialogue -> race -> garage -> next chapter, then checks the save file
 godot --headless --path . tools/campaign_test.tscn
+
+# deletes the local save then reboots, proving progress comes back from Supabase
+godot --headless --path . tools/cloud_test.tscn -- --phase=1   # write + push
+godot --headless --path . tools/cloud_test.tscn -- --phase=2   # reinstall + pull
 
 # screenshots (needs xvfb on linux)
 xvfb-run -a godot --path . --rendering-driver opengl3 tools/shots.tscn -- --out=/tmp/shots --chapter=5

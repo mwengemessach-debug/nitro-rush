@@ -112,6 +112,7 @@ func _ready() -> void:
 	randomize()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	# career first: chapter_index decides which hero car gets built below
+	init_cloud()
 	load_career()
 	build_world()
 	build_track()
@@ -124,6 +125,8 @@ func _ready() -> void:
 	build_story_audio()
 	apply_district()
 	layout_hud(get_viewport().get_visible_rect().size)
+	# pull the cloud copy once the world exists, so a restore can rebuild cars
+	cloud_pull()
 
 func build_world() -> void:
 	var env := Environment.new()

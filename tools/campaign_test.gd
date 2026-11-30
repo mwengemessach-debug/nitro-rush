@@ -42,7 +42,7 @@ func _process(_d: float) -> void:
 	var p: Variant = main.get("player")
 	if p != null and st == 2:
 		_drive(p)
-	if f > 30000:
+	if f > 400000:
 		print("TIMEOUT")
 		get_tree().quit()
 

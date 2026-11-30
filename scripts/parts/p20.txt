@@ -1,0 +1,201 @@
+# ============================================================
+#  NITRO RUSH - part p20: CLOUD CAREER SYNC (Supabase)
+#
+#  The career save was device-local, so a reinstall wiped the whole
+#  campaign. It now also syncs to Supabase against a player_id that
+#  persists across reinstalls.
+#
+#  This is deliberately OFFLINE-FIRST:
+#    * every write goes to user:// first and always succeeds
+#    * the push to Supabase is best-effort and never blocks the game
+#    * a phone with no signal plays exactly as before
+#
+#  Security: only the publishable (anon) key ships in the APK. The table
+#  has row level security keyed on the x-player-id request header, so a
+#  device can only ever read or write its own row.
+# ============================================================
+
+const SB_URL := "https://myjglddakhbszhflqznf.supabase.co"
+const SB_KEY := "sb_publishable_2wKbg360nER1dKGCbF0CWQ_7CNISsAu"
+const SB_TABLE := "career_profiles"
+const PLAYER_ID_PATH := "user://player_id.txt"
+
+var player_id := ""
+var cloud_status := "offline"     # offline | syncing | synced | error | disabled
+var cloud_detail := ""
+var _sync_lock := false
+var _pending_push := false
+var _last_push_t := 0.0
+var _cloud_pull_done := false
+
+# Deliberately not stored on the career dict: it is transport, not progress.
+func init_cloud() -> void:
+	player_id = _load_player_id()
+	cloud_status = "offline"
+
+
+## Stable per-install identity. Survives app restarts, and because it is a
+## plain file it can be backed up or copied between devices by hand.
+func _load_player_id() -> String:
+	if FileAccess.file_exists(PLAYER_ID_PATH):
+		var f := FileAccess.open(PLAYER_ID_PATH, FileAccess.READ)
+		if f != null:
+			var s := f.get_as_text().strip_edges()
+			f.close()
+			if s.length() == 36 and s.count("-") == 4:
+				return s
+	var made := _make_uuid()
+	var w := FileAccess.open(PLAYER_ID_PATH, FileAccess.WRITE)
+	if w != null:
+		w.store_string(made)
+		w.close()
+	return made
+
+
+func _make_uuid() -> String:
+	# Godot has no uuid4 helper, so build one from crypto bytes
+	var b := Crypto.new().generate_random_bytes(16)
+	b[6] = (b[6] & 0x0f) | 0x40          # version 4
+	b[8] = (b[8] & 0x3f) | 0x80          # RFC 4122 variant
+	var h := ""
+	for i in b.size():
+		h += "%02x" % b[i]
+	return "%s-%s-%s-%s-%s" % [h.substr(0, 8), h.substr(8, 4), h.substr(12, 4),
+		h.substr(16, 4), h.substr(20, 12)]
+
+
+func _sb_headers() -> PackedStringArray:
+	return PackedStringArray([
+		"apikey: " + SB_KEY,
+		"Authorization: Bearer " + SB_KEY,
+		"Content-Type: application/json",
+		"x-player-id: " + player_id,
+		"Prefer: resolution=merge-duplicates,return=representation",
+	])
+
+
+func _career_body() -> Dictionary:
+	return {
+		"player_id": player_id,
+		"chapter": chapter_index,
+		"money": money(),
+		"upgrades": career.get("upgrades", {}),
+		"best_lap": career.get("best_lap", {}),
+		"takedowns": int(career.get("takedowns", 0)),
+		"drift_total": int(career.get("drift_total", 0)),
+	}
+
+
+# ------------------------------------------------------------ push
+## Fire-and-forget upload. Safe to call as often as you like; overlapping
+## requests collapse into one follow-up push.
+func cloud_push() -> void:
+	if player_id == "":
+		return
+	if _sync_lock:
+		_pending_push = true
+		return
+	_sync_lock = true
+	cloud_status = "syncing"
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	var url := "%s/rest/v1/%s?on_conflict=player_id" % [SB_URL, SB_TABLE]
+	var err := http.request(url, _sb_headers(), HTTPClient.METHOD_POST,
+		JSON.stringify(_career_body()))
+	if err != OK:
+		_sync_lock = false
+		cloud_status = "error"
+		cloud_detail = "no network"
+		if is_instance_valid(http):
+			http.queue_free()
+		return
+	http.request_completed.connect(_finish_push.bind(http))
+
+
+## NOTE: bind() appends bound arguments to the END of the signal's own
+## arguments, so `http` arrives last, not first.
+func _finish_push(result: int, code: int, _h: PackedStringArray, body: PackedByteArray, http: HTTPRequest) -> void:
+	_sync_lock = false
+	if is_instance_valid(http):
+		http.queue_free()
+	if result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300:
+		cloud_status = "synced"
+		cloud_detail = "saved"
+	else:
+		cloud_status = "error"
+		cloud_detail = "push %d/%d" % [result, code]
+		print("[Cloud] push failed: result=%d code=%d %s" % [result, code, body.get_string_from_utf8().left(120)])
+	if _pending_push:
+		_pending_push = false
+		cloud_push()
+
+
+# ------------------------------------------------------------ pull
+## Called once at boot. If the cloud has further progress than this device,
+## adopt it: that is what makes a reinstall recover the campaign.
+func cloud_pull(on_done: Callable = Callable()) -> void:
+	if player_id == "" or _cloud_pull_done:
+		if on_done.is_valid():
+			on_done.call()
+		return
+	_cloud_pull_done = true
+	cloud_status = "syncing"
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	var url := "%s/rest/v1/%s?select=*&player_id=eq.%s" % [SB_URL, SB_TABLE, player_id]
+	var err := http.request(url, _sb_headers(), HTTPClient.METHOD_GET)
+	if err != OK:
+		if is_instance_valid(http):
+			http.queue_free()
+		cloud_status = "error"
+		cloud_detail = "no network"
+		if on_done.is_valid():
+			on_done.call()
+		return
+	http.request_completed.connect(_finish_pull.bind(http, on_done))
+
+
+func _finish_pull(result: int, code: int, _h: PackedStringArray, body: PackedByteArray, http: HTTPRequest, on_done: Callable) -> void:
+	if is_instance_valid(http):
+		http.queue_free()
+	var ok := result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300
+	if not ok:
+		cloud_status = "error"
+		cloud_detail = "pull %d/%d" % [result, code]
+		print("[Cloud] pull failed: result=%d code=%d" % [result, code])
+		if on_done.is_valid():
+			on_done.call()
+		return
+	var rows: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if not (rows is Array) or (rows as Array).is_empty():
+		# nothing in the cloud yet - this device is the source of truth
+		cloud_status = "synced"
+		cloud_detail = "new profile"
+		cloud_push()
+		if on_done.is_valid():
+			on_done.call()
+		return
+	var row: Dictionary = rows[0]
+	var cloud_chapter := int(row.get("chapter", 0))
+	var cloud_money := int(row.get("money", 0))
+	# adopt the cloud copy only when it is genuinely further along
+	if cloud_chapter > chapter_index or (cloud_chapter == chapter_index and cloud_money > money()):
+		career["money"] = cloud_money
+		career["upgrades"] = row.get("upgrades", career.get("upgrades", {}))
+		career["best_lap"] = row.get("best_lap", career.get("best_lap", {}))
+		career["takedowns"] = int(row.get("takedowns", 0))
+		career["drift_total"] = int(row.get("drift_total", 0))
+		chapter_index = clampi(cloud_chapter, 0, STORY["chapters"].size() - 1)
+		career["chapter"] = chapter_index
+		save_career()
+		build_cars()
+		cloud_detail = "restored chapter %d" % (chapter_index + 1)
+		print("[Cloud] restored career at chapter %d with %s" % [chapter_index + 1, format_money(cloud_money)])
+		flash("CLOUD SAVE RESTORED", 2.0)
+	else:
+		cloud_detail = "up to date"
+	cloud_status = "synced"
+	if on_done.is_valid():
+		on_done.call()

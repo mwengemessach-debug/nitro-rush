@@ -62,10 +62,11 @@ func load_career() -> void:
 func save_career() -> void:
 	career["chapter"] = chapter_index
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_string(JSON.stringify(career))
-	f.close()
+	if f != null:
+		f.store_string(JSON.stringify(career))
+		f.close()
+	# best-effort, never blocks the game
+	cloud_push()
 
 
 func money() -> int:
@@ -429,6 +430,21 @@ func draw_garage(c: Control) -> void:
 	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.255),
 		"Tap a part to buy  \u2022  1-4 on keyboard  \u2022  SPACE to race",
 		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(18.0 * s), Color(1, 1, 1, 0.55))
+	# cloud save indicator: the player should be able to see progress is safe
+	var cc := Color(0.45, 1.0, 0.6)
+	var ct := "CLOUD SAVE: " + cloud_status.to_upper()
+	match cloud_status:
+		"syncing":
+			cc = Color(1.0, 0.85, 0.35)
+		"error":
+			cc = Color(1.0, 0.5, 0.45)
+			ct = "CLOUD SAVE: RETRYING (LOCAL SAVE SAFE)"
+		"offline":
+			cc = Color(1, 1, 1, 0.45)
+	if cloud_detail != "" and cloud_status != "offline":
+		ct += "  \u2013  " + cloud_detail
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.955), ct,
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(16.0 * s), cc)
 	for i in UPGRADES.size():
 		var row: Dictionary = UPGRADES[i]
 		var id := str(row["id"])
