@@ -8,14 +8,30 @@ settle a two-year-old score on the Chairman's own circuit at Nakawa.
 Real 3D cars, a 7-chapter story, 7 Ugandan districts, arcade drift + nitro handling,
 car-to-car takedowns, drift scoring, and an upgrade economy that saves your progress.
 
-## 📥 Get the APK on your phone
+## 📥 Get it
+
+**Phone (APK)**
 
 1. Open this repo on your phone
 2. Tap **Releases**
 3. Download **NitroRush.apk**
 4. Install it — allow "install unknown apps" when Android asks
 
-The APK is built automatically by GitHub Actions on every push to `main`.
+**Browser (no install)**
+
+The same game exports to WebAssembly and runs in a browser, single-threaded
+so it needs no COOP/COEP headers and works on any static host:
+
+```bash
+godot --headless --export-release "Web" build/web/index.html
+cd build/web && python3 -m http.server 8081
+```
+
+Or grab `nitrorush-web.zip` from Releases, unzip it behind any static server,
+and open `index.html`. Audio needs one click, as browsers require.
+
+Both are built from the same `scripts/parts/*.txt` source. GitHub Actions
+builds the APK on every push to `main`.
 
 ## 🎮 How to play
 
@@ -183,8 +199,8 @@ player uses, so handling changes can be measured instead of guessed at.
 Reference screenshots: Gameloft's *Asphalt Nitro* and EA's *Need for Speed: No
 Limits*, shown at the same size as our own captures.
 
-**What now matches the references** — added in the reference pass by studying
-their screenshots:
+**What now matches the references** — two passes, both driven by looking at
+their screenshots at full size:
 
 | Reference behaviour | Where it is now |
 | --- | --- |
@@ -193,31 +209,43 @@ their screenshots:
 | Tachometer cluster | `draw_tacho()` — arc, redline, needle, digits |
 | Chained drift scoring ("GOOD DRIFT 24M") | `x2…x5` chains with a cash bonus, so stringing two corners pays |
 | Progress bar ("PROGRESS 23%") | `draw_progress()` across laps |
-| Speed lines at speed | `draw_speed_lines()`, stronger under nitro |
+| Speed lines and lens streaks at speed | `draw_speed_lines()` + `draw_lens_wisps()`, stronger under nitro |
 | Nitro pickups on the racing line | 14 canisters that refill boost and respawn |
 | Car kept large in frame | adaptive chase distance 7.2 m → 9.6 m with speed |
 | Wet night tarmac | district-driven roughness/metallic so night reads as rain-slick |
+| Rubber on the tarmac | skid marks laid by drifts and hard braking, 288-quad ring buffer that fades |
+| Body roll, dive, squat | `presence_visuals()` leans the car out of corners, dips the nose under braking, kicks dust over crests |
+| Wheels that turn | the GLB wheels are spun and steered — `animate_wheels()` existed and was never called |
+| A city that does not end at the loop | travelling-city ring that recycles around the camera, windowed and lit at night |
+| Roadside signage and crowds | billboards, bunting, spectators on the barriers, a five-lamp start rig |
+| A horizon with a shape | low-poly ridge ring in the haze at 620 m |
+| Graded lighting per district | night is cold, contrasty and bloomy; golden hour is warm and saturated |
+| A gearbox you can hear | faked six-speed pitch curve plus a wind layer |
 
 **What is still genuinely behind.** Being straight about this, because the
 screenshots make it obvious:
 
 1. **Art density.** They ship bespoke-modelled cities with layered facades,
-   signage and crowds. We have 129 low-poly CC0 kit pieces. Same *structure*,
-   far less detail, no skid marks or debris.
+   interiors and hand-placed crowds. We have 129 low-poly CC0 kit pieces plus
+   generated window textures. Same *structure*, far less detail. No debris,
+   no damage states, no landmarks that belong to one specific corner.
 2. **Car fidelity.** Our models are ~3.5k triangles with no interiors, no
-   body-kit options, no visual damage. A single Asphalt hero car has more
+   body-kit options and no visual damage. A single Asphalt hero car has more
    polygons than our whole grid.
-3. **Lighting.** No SSAO, no screen-space reflections, no real bloom pipeline.
-   The mobile renderer plus low-poly assets is the ceiling here.
-4. **Vehicle feel.** Ours is arcade with a slip model; NFS models suspension,
-   weight transfer and visible body roll. We have no jumps or air time.
+3. **Lighting.** No SSAO, no screen-space reflections, no avatar. The
+   Compatibility renderer plus low-poly assets is the ceiling — glow and
+   grading are all it will give us.
+4. **Vehicle feel.** Body roll and dive are *presentation*; there is still no
+   suspension solver, no weight transfer feeding the tyres, no jumps or air
+   time.
 5. **Content scale.** 7 chapters and 10 cars, against hundreds of events, 60+
    licensed vehicles, police chases and multiplayer.
-6. **Audio.** Procedurally generated WAVs, not recorded engines and licensed
-   music.
+6. **Audio.** Procedurally generated WAVs and a pitch-shifted hum, not
+   recorded engines and licensed music.
 
-Closing 1–3 is an art-production problem, not a code problem: it needs
-budgeted models, not more shader work.
+Closing 1–3 is an **art-production problem, not a code problem**: it needs
+budgeted models, not more shader work. That conclusion has not changed, and
+this pass did not pretend otherwise.
 
 ## 🗺️ Circuits
 
