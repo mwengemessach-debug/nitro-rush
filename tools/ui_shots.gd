@@ -12,6 +12,7 @@ func _ready() -> void:
 		if s.begins_with("--mode="): mode = s.split("=")[1]
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	main = load("res://scenes/main.tscn").instantiate()
+	main.set("cloud_enabled", false)
 	add_child(main)
 
 func _process(_d: float) -> void:

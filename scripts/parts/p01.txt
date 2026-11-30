@@ -116,6 +116,8 @@ func _ready() -> void:
 	load_career()
 	build_world()
 	build_track()
+	apply_road_texture()
+	build_pickups()
 	build_city()
 	build_start_line()
 	load_fleet()

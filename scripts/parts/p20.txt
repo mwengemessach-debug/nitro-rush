@@ -20,6 +20,7 @@ const SB_KEY := "sb_publishable_2wKbg360nER1dKGCbF0CWQ_7CNISsAu"
 const SB_TABLE := "career_profiles"
 const PLAYER_ID_PATH := "user://player_id.txt"
 
+var cloud_enabled := true      # tools/screenshots turn this off for determinism
 var player_id := ""
 var cloud_status := "offline"     # offline | syncing | synced | error | disabled
 var cloud_detail := ""
@@ -90,7 +91,7 @@ func _career_body() -> Dictionary:
 ## Fire-and-forget upload. Safe to call as often as you like; overlapping
 ## requests collapse into one follow-up push.
 func cloud_push() -> void:
-	if player_id == "":
+	if player_id == "" or not cloud_enabled:
 		return
 	if _sync_lock:
 		_pending_push = true
@@ -135,7 +136,7 @@ func _finish_push(result: int, code: int, _h: PackedStringArray, body: PackedByt
 ## Called once at boot. If the cloud has further progress than this device,
 ## adopt it: that is what makes a reinstall recover the campaign.
 func cloud_pull(on_done: Callable = Callable()) -> void:
-	if player_id == "" or _cloud_pull_done:
+	if player_id == "" or not cloud_enabled or _cloud_pull_done:
 		if on_done.is_valid():
 			on_done.call()
 		return

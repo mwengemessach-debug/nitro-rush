@@ -48,10 +48,15 @@ func hud_paint(c: Control) -> void:
 	draw_story_banner(c, get_process_delta_time())
 	draw_dialogue(c)
 	if state == GState.RACE or state == GState.COUNTDOWN or state == GState.FINISH:
+		draw_speed_lines(c)
 		draw_minimap(c)
+		if state == GState.RACE:
+			draw_progress(c)
 		draw_touch_buttons(c)
 		if player != null:
 			draw_nitro_meter(c, player)
+			draw_tacho(c, player)
 			draw_drift_readout(c)
+			draw_drift_chain(c)
 			draw_boost_vignette(c)
 		draw_money_pop(c)

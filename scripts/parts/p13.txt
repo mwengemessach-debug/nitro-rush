@@ -33,6 +33,8 @@ func _process(delta: float) -> void:
 			else:
 				step_ai(c, delta)
 		resolve_contacts(delta)
+		update_drift_chain(player, delta)
+		update_pickups(delta)
 		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)

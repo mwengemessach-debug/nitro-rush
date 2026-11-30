@@ -29,6 +29,7 @@ func _ready() -> void:
 		if s.begins_with("--chapter="):
 			chapter = int(s.split("=")[1])
 	main = load("res://scenes/main.tscn").instantiate()
+	main.set("cloud_enabled", false)
 	add_child(main)
 	main.set("cam_override", true)
 	main.set("chapter_index", chapter)

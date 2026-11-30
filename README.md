@@ -125,7 +125,7 @@ steered live, so wheels spin and turn with the physics.
 ## 🛠️ Project structure
 
 ```
-scripts/parts/p01–p20.txt   the game source, in 20 parts (concatenated by CI)
+scripts/parts/p01–p21.txt   the game source, in 21 parts (concatenated by CI)
 scripts/main.gd              generated - do not edit by hand
 assets/models/cars/          89 CC0 low-poly cars (.glb)
 assets/models/city/          129 CC0 low-poly city pieces (.glb)
@@ -150,6 +150,7 @@ ATTRIBUTIONS.md              full licence breakdown
 | **p18** | Kampala city dressing, sky, ground |
 | **p19** | feel pass: collisions, takedowns, drift scoring, career save, garage, minimap, responsive HUD, barriers |
 | **p20** | cloud career sync (Supabase), offline-first, RLS-isolated per device |
+| **p21** | reference pass: road markings, tacho, speed lines, drift chains, pickups, progress bar, adaptive camera |
 
 ## 🧪 Dev tools
 
@@ -174,6 +175,49 @@ xvfb-run -a godot --path . --rendering-driver opengl3 tools/shots.tscn -- --out=
 
 `feel_test` and `campaign_test` drive the car with the same synthetic inputs a
 player uses, so handling changes can be measured instead of guessed at.
+
+## 📊 How it compares to Asphalt Nitro / NFS
+
+![comparison](docs/screenshots/comparison.png)
+
+Reference screenshots: Gameloft's *Asphalt Nitro* and EA's *Need for Speed: No
+Limits*, shown at the same size as our own captures.
+
+**What now matches the references** — added in the reference pass by studying
+their screenshots:
+
+| Reference behaviour | Where it is now |
+| --- | --- |
+| Painted roads: centre dashes, solid edge lines, asphalt grain | `p21` rebuilds the road mesh with UVs (it had none, so no texture could ever land) and generates the strip texture in code |
+| Solid barriers before the scenery | concrete barriers + glow rail, hard against the physics clamp |
+| Tachometer cluster | `draw_tacho()` — arc, redline, needle, digits |
+| Chained drift scoring ("GOOD DRIFT 24M") | `x2…x5` chains with a cash bonus, so stringing two corners pays |
+| Progress bar ("PROGRESS 23%") | `draw_progress()` across laps |
+| Speed lines at speed | `draw_speed_lines()`, stronger under nitro |
+| Nitro pickups on the racing line | 14 canisters that refill boost and respawn |
+| Car kept large in frame | adaptive chase distance 7.2 m → 9.6 m with speed |
+| Wet night tarmac | district-driven roughness/metallic so night reads as rain-slick |
+
+**What is still genuinely behind.** Being straight about this, because the
+screenshots make it obvious:
+
+1. **Art density.** They ship bespoke-modelled cities with layered facades,
+   signage and crowds. We have 129 low-poly CC0 kit pieces. Same *structure*,
+   far less detail, no skid marks or debris.
+2. **Car fidelity.** Our models are ~3.5k triangles with no interiors, no
+   body-kit options, no visual damage. A single Asphalt hero car has more
+   polygons than our whole grid.
+3. **Lighting.** No SSAO, no screen-space reflections, no real bloom pipeline.
+   The mobile renderer plus low-poly assets is the ceiling here.
+4. **Vehicle feel.** Ours is arcade with a slip model; NFS models suspension,
+   weight transfer and visible body roll. We have no jumps or air time.
+5. **Content scale.** 7 chapters and 10 cars, against hundreds of events, 60+
+   licensed vehicles, police chases and multiplayer.
+6. **Audio.** Procedurally generated WAVs, not recorded engines and licensed
+   music.
+
+Closing 1–3 is an art-production problem, not a code problem: it needs
+budgeted models, not more shader work.
 
 ## 🗺️ Circuits
 

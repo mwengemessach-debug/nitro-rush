@@ -12,6 +12,7 @@ func _ready() -> void:
 	fresh.store_string("{}")
 	fresh.close()
 	main = load("res://scenes/main.tscn").instantiate()
+	main.set("cloud_enabled", false)
 	add_child(main)
 	main.set("cam_override", true)
 

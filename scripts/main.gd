@@ -116,6 +116,8 @@ func _ready() -> void:
 	load_career()
 	build_world()
 	build_track()
+	apply_road_texture()
+	build_pickups()
 	build_city()
 	build_start_line()
 	load_fleet()
@@ -653,11 +655,16 @@ func hud_paint(c: Control) -> void:
 	draw_story_banner(c, get_process_delta_time())
 	draw_dialogue(c)
 	if state == GState.RACE or state == GState.COUNTDOWN or state == GState.FINISH:
+		draw_speed_lines(c)
 		draw_minimap(c)
+		if state == GState.RACE:
+			draw_progress(c)
 		draw_touch_buttons(c)
 		if player != null:
 			draw_nitro_meter(c, player)
+			draw_tacho(c, player)
 			draw_drift_readout(c)
+			draw_drift_chain(c)
 			draw_boost_vignette(c)
 		draw_money_pop(c)
 
@@ -869,6 +876,8 @@ func _process(delta: float) -> void:
 			else:
 				step_ai(c, delta)
 		resolve_contacts(delta)
+		update_drift_chain(player, delta)
+		update_pickups(delta)
 		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)
@@ -1155,7 +1164,7 @@ func follow_camera(delta: float, fixed: bool) -> void:
 	cam.fov = lerpf(cam.fov, target_fov, delta * 5.0)
 	# closer and lower than the base game: the car fills more of the frame and
 	# the road rushes at you, which is most of what "fast" feels like
-	var back := 10.0 if fixed else 7.9
+	var back := 10.0 if fixed else camera_distance()
 	var lift := 3.9 if fixed else 3.05
 	var dir := Vector3(sin(player.vel_heading), 0.0, cos(player.vel_heading))
 	var want := player.pos + dir * -back + Vector3(0, lift, 0)
@@ -2520,6 +2529,7 @@ func bank_drift(p: CarState) -> void:
 	career["drift_total"] = int(career.get("drift_total", 0)) + int(p.drift_score)
 	add_money(payout)
 	flash("%s  +%s" % [drift_tier_name(tier), format_money(payout)], 1.1)
+	on_drift_banked(tier, int(p.drift_score * 1.8))
 	if tier >= 2:
 		shake = maxf(shake, 0.3)
 	play_action("res://assets/sfx/tire_skid_loop.wav", -8.0, 1.0 + 0.1 * float(tier))
@@ -2607,8 +2617,12 @@ func draw_drift_readout(c: Control) -> void:
 		col = Color(1.0, 0.42, 0.75)
 	var txt := "%s  %d" % [drift_tier_name(tier), int(player.drift_score)]
 	var f: Font = ThemeDB.fallback_font
-	c.draw_string(f, Vector2(vp.x * 0.5 - 150.0 * s, vp.y * 0.28), txt,
-		HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s, int(30.0 * s), col)
+	var at := Vector2(vp.x * 0.5 - 150.0 * s, vp.y * 0.28)
+	# draw a dark copy behind so the readout survives a bright or dark sky
+	for off in [Vector2(2, 2), Vector2(-2, 2), Vector2(2, -2), Vector2(-2, -2)]:
+		c.draw_string(f, at + off, txt, HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s,
+			int(30.0 * s), Color(0, 0, 0, 0.65))
+	c.draw_string(f, at, txt, HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s, int(30.0 * s), col)
 
 
 func draw_money_pop(c: Control) -> void:
@@ -2918,7 +2932,9 @@ func rebuild_world_for_chapter() -> void:
 	track_tan.clear()
 	cum.clear()
 	build_track()
+	apply_road_texture()
 	build_start_line()
+	build_pickups()
 	# the guide/neon strips are added inside build_track, so refresh the line
 	var d := current_district()
 	_restyle_road(d)
@@ -2941,13 +2957,12 @@ func rebuild_world_for_chapter() -> void:
 func spawn_smoke(pos: Vector3) -> void:
 	var m := MeshInstance3D.new()
 	var sm := SphereMesh.new()
-	sm.radius = 0.28
-	sm.height = 0.56
+	sm.radius = 0.17
+	sm.height = 0.34
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.72, 0.70, 0.68, 0.30)
+	mat.albedo_color = Color(0.72, 0.70, 0.68, 0.26)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	sm.material = mat
 	m.mesh = sm
 	m.position = pos + Vector3(0, 0.28, 0)
@@ -2975,6 +2990,7 @@ const SB_KEY := "sb_publishable_2wKbg360nER1dKGCbF0CWQ_7CNISsAu"
 const SB_TABLE := "career_profiles"
 const PLAYER_ID_PATH := "user://player_id.txt"
 
+var cloud_enabled := true      # tools/screenshots turn this off for determinism
 var player_id := ""
 var cloud_status := "offline"     # offline | syncing | synced | error | disabled
 var cloud_detail := ""
@@ -3045,7 +3061,7 @@ func _career_body() -> Dictionary:
 ## Fire-and-forget upload. Safe to call as often as you like; overlapping
 ## requests collapse into one follow-up push.
 func cloud_push() -> void:
-	if player_id == "":
+	if player_id == "" or not cloud_enabled:
 		return
 	if _sync_lock:
 		_pending_push = true
@@ -3090,7 +3106,7 @@ func _finish_push(result: int, code: int, _h: PackedStringArray, body: PackedByt
 ## Called once at boot. If the cloud has further progress than this device,
 ## adopt it: that is what makes a reinstall recover the campaign.
 func cloud_pull(on_done: Callable = Callable()) -> void:
-	if player_id == "" or _cloud_pull_done:
+	if player_id == "" or not cloud_enabled or _cloud_pull_done:
 		if on_done.is_valid():
 			on_done.call()
 		return
@@ -3154,3 +3170,325 @@ func _finish_pull(result: int, code: int, _h: PackedStringArray, body: PackedByt
 	cloud_status = "synced"
 	if on_done.is_valid():
 		on_done.call()
+# ============================================================
+#  NITRO RUSH - part p21: REFERENCE PASS
+#  Closes the specific gaps found by comparing the game against real
+#  Asphalt Nitro and Need for Speed screenshots:
+#
+#    reference              what they do                  what this adds
+#    ---------------------  ----------------------------  -------------------
+#    Asphalt Nitro          solid barriers, cast shadows  proper road paint,
+#                           tachometer in the corner      lit tacho cluster
+#    NFS No Limits          speed-blur streaks at speed   radial speed lines
+#                           DRIFT 24M chained scoring     drift chains x2..x5
+#                           PROGRESS 23% bar              chapter progress bar
+#                           traffic in the world          nitro pickups
+#    both                   car fills ~30% of the screen  adaptive chase cam
+# ============================================================
+
+# ------------------------------------------------------------ road markings
+## The road mesh was built with no UVs at all, so no texture could ever land on
+## it. This rebuilds it with proper UVs, dumps a generated asphalt+markings
+## texture, and gives it anisotropic filtering so it does not shimmer at speed.
+var road_noise := FastNoiseLite.new()
+
+
+func _make_road_strip_texture() -> ImageTexture:
+	# One tile = 12 m along the road, the full carriageway across.
+	var w := 256
+	var h := 512
+	var img := Image.create(w, h, false, Image.FORMAT_RGB8)
+	road_noise.seed = 1337
+	road_noise.frequency = 0.06
+	road_noise.fractal_octaves = 4
+	for y in h:
+		for x in w:
+			var n := road_noise.get_noise_2d(float(x), float(y)) * 0.5 + 0.5
+			var v := 0.30 + n * 0.16
+			var c := Color(v, v, v * 1.02)
+			# centre dashes: 3 m of paint, 3 m of gap along the 12 m tile
+			var across := absf(float(x) / float(w) - 0.5)
+			if across < 0.010:
+				var seg := int(float(y) / float(h) * 4.0) % 2
+				if seg == 0:
+					c = Color(0.92, 0.92, 0.88)
+			# solid edge lines just inside the barriers
+			if across > 0.472 and across < 0.492:
+				c = Color(0.88, 0.88, 0.84)
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
+
+
+func apply_road_texture() -> void:
+	var road: MeshInstance3D = null
+	for child in get_children():
+		if child is MeshInstance3D and child.name == "Road":
+			road = child as MeshInstance3D
+			break
+	if road == null or road.mesh == null:
+		return
+	# rebuild with UVs: u across the carriageway, v along it in metres/12
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var src: ArrayMesh = road.mesh as ArrayMesh
+	if src == null:
+		return
+	var n := n_pts
+	var dist := 0.0
+	for i in n:
+		var j := (i + 1) % n
+		var a2: Vector3 = track_pts[i]
+		var b2: Vector3 = track_pts[j]
+		var ri := right_of(i)
+		var rj := right_of(j)
+		var v0 := dist / 12.0
+		var v1 := (dist + a2.distance_to(b2)) / 12.0
+		st.set_normal(Vector3.UP)
+		# left/right edges carry u = 0 / 1
+		st.set_uv(Vector2(0.0, v0))
+		st.add_vertex(a2 - ri * ROAD_HALF)
+		st.set_uv(Vector2(1.0, v0))
+		st.add_vertex(a2 + ri * ROAD_HALF)
+		st.set_uv(Vector2(1.0, v1))
+		st.add_vertex(b2 + rj * ROAD_HALF)
+		st.set_uv(Vector2(0.0, v0))
+		st.add_vertex(a2 - ri * ROAD_HALF)
+		st.set_uv(Vector2(1.0, v1))
+		st.add_vertex(b2 + rj * ROAD_HALF)
+		st.set_uv(Vector2(0.0, v1))
+		st.add_vertex(b2 - rj * ROAD_HALF)
+		dist += a2.distance_to(b2)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = _make_road_strip_texture()
+	mat.uv1_scale = Vector3(1.0, 1.0, 1.0)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# Night districts read as wet tarmac (that is most of the NFS look);
+	# daylight districts stay dry and dusty.
+	var d := current_district()
+	var sun_e: float = float(d.get("sun_energy", 1.5))
+	var wet: float = clampf(1.0 - sun_e, 0.0, 1.0)
+	mat.roughness = lerpf(0.86, 0.34, wet)
+	mat.metallic = lerpf(0.0, 0.45, wet)
+	mat.metallic_specular = lerpf(0.35, 0.85, wet)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(mat)
+	road.mesh = st.commit()
+	road.set_meta("painted", true)
+
+
+# ------------------------------------------------------------ speed lines
+## NFS and Asphalt both sell speed with radial streaks at the frame edge.
+## Drawn behind the HUD so it never fights the readouts.
+var _speed_lines: Array = []
+
+
+func draw_speed_lines(c: Control) -> void:
+	if player == null or state != GState.RACE:
+		return
+	var fast: float = clampf((player.speed / MAX_SPEED - 0.45) / 0.55, 0.0, 1.0)
+	var boosting := nitro_held() and player.nitro > 0.0
+	if boosting:
+		fast = 1.0
+	if fast <= 0.02:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var centre := vp * 0.5
+	var count := int(26.0 * fast) + 6
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 991
+	for i in count:
+		var ang := rng.randf_range(0.0, TAU)
+		var inner := rng.randf_range(0.46, 0.66) * vp.y
+		var length := rng.randf_range(0.04, 0.13) * vp.y * (0.6 + fast)
+		var dir := Vector2(cos(ang), sin(ang))
+		var a := inner / vp.y
+		var alpha := clampf((a - 0.46) * 1.6, 0.0, 1.0) * 0.34 * fast
+		var col := Color(0.80, 0.92, 1.0, alpha)
+		if boosting:
+			col = Color(0.60, 0.84, 1.0, alpha * 1.5)
+		c.draw_line(centre + dir * inner, centre + dir * (inner + length), col,
+			clampf(1.0 + fast * 1.5, 1.0, 2.5))
+
+
+# ------------------------------------------------------------ tachometer
+## Asphalt puts a tacho in the bottom corner; NFS puts speed there. This is a
+## needle cluster with a redline that reads at a glance on a phone screen.
+func draw_tacho(c: Control, p: CarState) -> void:
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	var r := 62.0 * s
+	var centre := Vector2(vp.x - r - 26.0 * s, vp.y - r - 26.0 * s)
+	var top_speed: float = maxf(nitro_speed_of(), 1.0)
+	var frac: float = clampf(p.speed / top_speed, 0.0, 1.0)
+	var a0 := deg_to_rad(150.0)
+	var a1 := deg_to_rad(390.0)
+	c.draw_circle(centre, r + 7.0 * s, Color(0.02, 0.03, 0.05, 0.55))
+	# arc track
+	var segs := 44
+	var prev := centre + Vector2(cos(a0), sin(a0)) * r
+	for i in range(1, segs + 1):
+		var t := float(i) / float(segs)
+		var aa := lerpf(a0, a1, t)
+		var cur := centre + Vector2(cos(aa), sin(aa)) * r
+		var col := Color(0.20, 0.65, 1.0, 0.95)
+		if t > 0.82:
+			col = Color(1.0, 0.35, 0.30, 0.95)
+		c.draw_line(prev, cur, col, 5.0 * s)
+		prev = cur
+	# needle
+	var na := lerpf(a0, a1, frac)
+	var tip := centre + Vector2(cos(na), sin(na)) * (r - 8.0 * s)
+	c.draw_line(centre, tip, Color(1.0, 0.95, 0.9), 2.5 * s)
+	c.draw_circle(centre, 4.0 * s, Color(1.0, 0.9, 0.4))
+	# digits
+	var f: Font = ThemeDB.fallback_font
+	var num := "%d" % int(round(p.speed * 3.6))
+	c.draw_string(f, centre + Vector2(-r, 16.0 * s), num, HORIZONTAL_ALIGNMENT_CENTER,
+		r * 2.0, int(30.0 * s), Color(1, 1, 1))
+	c.draw_string(f, centre + Vector2(-r, 34.0 * s), "KM/H", HORIZONTAL_ALIGNMENT_CENTER,
+		r * 2.0, int(13.0 * s), Color(1, 1, 1, 0.55))
+
+
+# ------------------------------------------------------------ drift chains
+## NFS: "GOOD DRIFT 24M". A chained drift keeps multiplying, so stringing two
+## corners together is worth chasing instead of just one long slide.
+var drift_chain := 0
+var drift_chain_t := 0.0
+var _chain_pop := 0.0
+var _chain_metres := 0
+
+
+func update_drift_chain(p: CarState, delta: float) -> void:
+	if p.drifting:
+		drift_chain_t = 1.1
+	elif drift_chain_t > 0.0:
+		drift_chain_t -= delta
+		if drift_chain_t <= 0.0:
+			drift_chain = 0
+			_chain_metres = 0
+	if _chain_pop > 0.0:
+		_chain_pop = maxf(0.0, _chain_pop - delta)
+
+
+func on_drift_banked(tier: int, metres: int = 0) -> void:
+	_chain_metres = maxi(_chain_metres, metres) if drift_chain_t > 0.0 else metres
+	if drift_chain_t > 0.0:
+		drift_chain = mini(drift_chain + 1, 5)
+	else:
+		drift_chain = 1
+	_chain_pop = 0.45
+	if drift_chain >= 2:
+		# the money popup already shows the figure, so this only escalates
+		add_money(12000 * (drift_chain - 1))
+		shake = maxf(shake, 0.35)
+
+
+func draw_drift_chain(c: Control) -> void:
+	if drift_chain < 2 or player == null:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	var txt := "x%d   %dM" % [drift_chain, _chain_metres]
+	var col := Color(1.0, 0.45, 0.78)
+	if drift_chain >= 4:
+		col = Color(1.0, 0.82, 0.25)
+	var pop := 1.0 + _chain_pop * 0.5
+	c.draw_string(ThemeDB.fallback_font,
+		Vector2(vp.x * 0.5 - 150.0 * s, vp.y * 0.345), txt,
+		HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s, int(26.0 * s * pop), col)
+
+
+# ------------------------------------------------------------ nitro pickups
+## Asphalt scatters nitro canisters on the racing line. These sit on the road,
+## respawn after a while, and refill boost when driven through.
+const PICKUP_COUNT := 14
+const PICKUP_RADIUS := 2.6
+const PICKUP_REFILL := 0.34
+var pickups: Array = []
+var _pickup_root: Node3D = null
+
+
+func build_pickups() -> void:
+	if _pickup_root != null and is_instance_valid(_pickup_root):
+		_pickup_root.queue_free()
+	pickups.clear()
+	_pickup_root = Node3D.new()
+	_pickup_root.name = "Pickups"
+	add_child(_pickup_root)
+	if track_pts.size() < 8:
+		return
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.26
+	mesh.bottom_radius = 0.26
+	mesh.height = 0.78
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.25, 0.85, 1.0)
+	mat.emission_enabled = true
+	mat.emission = Color(0.2, 0.8, 1.0)
+	mat.emission_energy_multiplier = 1.1
+	mesh.material = mat
+	for i in PICKUP_COUNT:
+		var d := (float(i) + 0.5) / float(PICKUP_COUNT) * track_len
+		var idx := index_at_distance(d)
+		var lat := sin(float(i) * 2.3) * (ROAD_HALF * 0.55)
+		var node := MeshInstance3D.new()
+		node.mesh = mesh
+		node.position = track_pts[idx] + right_of(idx) * lat + Vector3(0, 0.55, 0)
+		node.rotation.z = PI * 0.5
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_pickup_root.add_child(node)
+		pickups.append({ "node": node, "prog": cum[idx], "alive": true, "t": 0.0 })
+
+
+func update_pickups(delta: float) -> void:
+	if player == null:
+		return
+	for pk in pickups:
+		var node: MeshInstance3D = pk["node"]
+		if not is_instance_valid(node):
+			continue
+		if bool(pk["alive"]):
+			node.rotate_y(delta * 2.2)
+			var gap: float = absf(wrapf(float(pk["prog"]) - player.prog, -track_len * 0.5, track_len * 0.5))
+			if gap < PICKUP_RADIUS and player.nitro < 0.98:
+				pk["alive"] = false
+				pk["t"] = 6.0
+				node.visible = false
+				player.nitro = minf(1.0, player.nitro + PICKUP_REFILL)
+				play_action("res://assets/sfx/nitro_burst.wav", -14.0, 1.3)
+		else:
+			pk["t"] = float(pk["t"]) - delta
+			if float(pk["t"]) <= 0.0:
+				pk["alive"] = true
+				node.visible = true
+
+
+# ------------------------------------------------------------ progress bar
+## NFS shows PROGRESS 23%. This shows how much of the race is left, which the
+## base HUD only implied through the lap counter.
+func draw_progress(c: Control) -> void:
+	if player == null or state != GState.RACE:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	var frac: float = clampf(float(player.lap) / float(TOTAL_LAPS)
+		+ (player.prog / maxf(track_len, 1.0)) / float(TOTAL_LAPS), 0.0, 1.0)
+	var w := vp.x * 0.34
+	var bar := Rect2(vp.x * 0.5 - w * 0.5, 14.0 * s, w, 9.0 * s)
+	c.draw_rect(bar.grow(2.0), Color(0, 0, 0, 0.45))
+	c.draw_rect(Rect2(bar.position, Vector2(bar.size.x * frac, bar.size.y)),
+		Color(1.0, 0.78, 0.18, 0.95))
+	var f: Font = ThemeDB.fallback_font
+	c.draw_string(f, Vector2(bar.position.x + bar.size.x + 8.0 * s, bar.position.y + 9.0 * s),
+		"%d%%" % int(frac * 100.0), HORIZONTAL_ALIGNMENT_LEFT, -1, int(14.0 * s),
+		Color(1, 1, 1, 0.8))
+
+
+# ------------------------------------------------------------ adaptive camera
+## Both references keep the car big in frame. Pull the camera in at low speed
+## and let it hang back at top speed, which reads faster than a fixed rig.
+func camera_distance() -> float:
+	if player == null:
+		return 7.9
+	var t: float = clampf(player.speed / maxf(top_speed(), 1.0), 0.0, 1.35)
+	return lerpf(7.2, 9.6, t)

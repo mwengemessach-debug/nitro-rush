@@ -17,6 +17,7 @@ func _ready() -> void:
 			chapter = int(s.split("=")[1])
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	main = load("res://scenes/main.tscn").instantiate()
+	main.set("cloud_enabled", false)
 	add_child(main)
 	main.set("chapter_index", chapter)
 

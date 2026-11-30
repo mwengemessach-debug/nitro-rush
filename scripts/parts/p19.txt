@@ -256,6 +256,7 @@ func bank_drift(p: CarState) -> void:
 	career["drift_total"] = int(career.get("drift_total", 0)) + int(p.drift_score)
 	add_money(payout)
 	flash("%s  +%s" % [drift_tier_name(tier), format_money(payout)], 1.1)
+	on_drift_banked(tier, int(p.drift_score * 1.8))
 	if tier >= 2:
 		shake = maxf(shake, 0.3)
 	play_action("res://assets/sfx/tire_skid_loop.wav", -8.0, 1.0 + 0.1 * float(tier))
@@ -343,8 +344,12 @@ func draw_drift_readout(c: Control) -> void:
 		col = Color(1.0, 0.42, 0.75)
 	var txt := "%s  %d" % [drift_tier_name(tier), int(player.drift_score)]
 	var f: Font = ThemeDB.fallback_font
-	c.draw_string(f, Vector2(vp.x * 0.5 - 150.0 * s, vp.y * 0.28), txt,
-		HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s, int(30.0 * s), col)
+	var at := Vector2(vp.x * 0.5 - 150.0 * s, vp.y * 0.28)
+	# draw a dark copy behind so the readout survives a bright or dark sky
+	for off in [Vector2(2, 2), Vector2(-2, 2), Vector2(2, -2), Vector2(-2, -2)]:
+		c.draw_string(f, at + off, txt, HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s,
+			int(30.0 * s), Color(0, 0, 0, 0.65))
+	c.draw_string(f, at, txt, HORIZONTAL_ALIGNMENT_CENTER, 300.0 * s, int(30.0 * s), col)
 
 
 func draw_money_pop(c: Control) -> void:
@@ -654,7 +659,9 @@ func rebuild_world_for_chapter() -> void:
 	track_tan.clear()
 	cum.clear()
 	build_track()
+	apply_road_texture()
 	build_start_line()
+	build_pickups()
 	# the guide/neon strips are added inside build_track, so refresh the line
 	var d := current_district()
 	_restyle_road(d)
@@ -677,13 +684,12 @@ func rebuild_world_for_chapter() -> void:
 func spawn_smoke(pos: Vector3) -> void:
 	var m := MeshInstance3D.new()
 	var sm := SphereMesh.new()
-	sm.radius = 0.28
-	sm.height = 0.56
+	sm.radius = 0.17
+	sm.height = 0.34
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.72, 0.70, 0.68, 0.30)
+	mat.albedo_color = Color(0.72, 0.70, 0.68, 0.26)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	sm.material = mat
 	m.mesh = sm
 	m.position = pos + Vector3(0, 0.28, 0)
