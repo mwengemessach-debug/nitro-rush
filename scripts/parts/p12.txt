@@ -1,0 +1,62 @@
+
+func steer_input() -> float:
+	var s := 0.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		s -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		s += 1.0
+	if btn.get("<", false):
+		s -= 1.0
+	if btn.get(">", false):
+		s += 1.0
+	return clamp(s, -1.0, 1.0)
+
+func drift_held() -> bool:
+	return Input.is_key_pressed(KEY_SHIFT) or btn.get("DRIFT", false)
+
+func nitro_held() -> bool:
+	return Input.is_key_pressed(KEY_SPACE) or btn.get("NITRO", false)
+
+func brake_held() -> bool:
+	return Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or btn.get("BRAKE", false)
+
+# ============================================================
+#  Race flow
+# ============================================================
+func start_race() -> void:
+	state = GState.COUNTDOWN
+	state_t = 0.0
+	race_time = 0.0
+	count_lbl.visible = true
+	count_lbl.modulate = Color(1, 1, 1)
+	title_lbl.visible = false
+	sub_lbl.visible = false
+	hint_lbl.visible = false
+	result_lbl.visible = false
+	for c in cars:
+		c.lap_start = 0.0
+		c.speed = 0.0
+		c.nitro = 0.3
+		c.drifting = false
+		c.drift_time = 0.0
+		c.finished = false
+		c.lap = 0
+
+func flash(txt: String, t: float) -> void:
+	flash_lbl.text = txt
+	flash_lbl.visible = true
+	flash_lbl.modulate.a = 1.0
+	flash_t = t
+
+func restart() -> void:
+	get_tree().paused = false
+	paused = false
+	paused_lbl.visible = false
+	result_lbl.visible = false
+	build_cars()
+	race_time = 0.0
+	state = GState.MENU
+	title_lbl.visible = true
+	sub_lbl.visible = true
+	hint_lbl.visible = true
+	count_lbl.visible = false

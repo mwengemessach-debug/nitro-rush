@@ -1,0 +1,51 @@
+
+# ============================================================
+#  Input
+# ============================================================
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_ESCAPE:
+				if state == GState.RACE or state == GState.COUNTDOWN:
+					paused = not paused
+					paused_lbl.visible = paused
+					get_tree().paused = paused
+			KEY_SPACE:
+				if state == GState.MENU:
+					start_race()
+				elif state == GState.FINISH:
+					restart()
+			KEY_ENTER, KEY_R:
+				if state == GState.FINISH:
+					restart()
+	if event is InputEventMouseButton and event.pressed:
+		if state == GState.MENU:
+			start_race()
+		elif state == GState.FINISH:
+			restart()
+	if event is InputEventScreenTouch:
+		if state == GState.MENU:
+			start_race()
+		elif state == GState.FINISH:
+			restart()
+		else:
+			handle_touch(event.index, event.pressed, event.position)
+	if event is InputEventScreenDrag:
+		handle_touch(event.index, true, event.position)
+
+func handle_touch(index: int, pressed: bool, pos: Vector2) -> void:
+	layout_buttons(get_viewport().get_visible_rect().size)
+	if pressed:
+		var hit := ""
+		for key in btn_rects:
+			if btn_rects[key].has_point(pos):
+				hit = key
+				break
+		if hit != "":
+			touch_map[index] = hit
+			btn[hit] = true
+	else:
+		var key = touch_map.get(index, null)
+		if key != null:
+			btn[key] = false
+			touch_map.erase(index)

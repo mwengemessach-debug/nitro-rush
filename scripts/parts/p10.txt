@@ -1,0 +1,38 @@
+
+func layout_buttons(vp: Vector2) -> void:
+	var s := vp.y / 720.0
+	btn_rects["NITRO"] = Rect2(vp.x - 190.0 * s, vp.y - 180.0 * s, 150.0 * s, 150.0 * s)
+	btn_rects["DRIFT"] = Rect2(vp.x - 360.0 * s, vp.y - 160.0 * s, 130.0 * s, 130.0 * s)
+	btn_rects["BRAKE"] = Rect2(vp.x - 360.0 * s, vp.y - 300.0 * s, 130.0 * s, 100.0 * s)
+	btn_rects["<"] = Rect2(30.0 * s, vp.y - 150.0 * s, 130.0 * s, 130.0 * s)
+	btn_rects[">"] = Rect2(180.0 * s, vp.y - 150.0 * s, 130.0 * s, 130.0 * s)
+
+func draw_touch_buttons(c: Control) -> void:
+	if not DisplayServer.is_touchscreen_available():
+		return
+	var vp := c.get_viewport_rect().size
+	layout_buttons(vp)
+	var s := vp.y / 720.0
+	for key in btn_rects:
+		var r: Rect2 = btn_rects[key]
+		var held: bool = btn.get(key, false)
+		var col := Color(0.3, 0.9, 1.0, 0.22)
+		if held:
+			col = Color(1.0, 0.3, 0.5, 0.55)
+		c.draw_rect(r, col)
+		c.draw_rect(r, Color(1, 1, 1, 0.5), false, 2.0)
+		c.draw_string(ThemeDB.fallback_font, r.position + Vector2(12.0 * s, r.size.y * 0.5 + 10.0 * s), str(key), HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 24.0 * s, int(24.0 * s), Color(1, 1, 1, 0.9))
+
+func draw_nitro_meter(c: Control, p: CarState) -> void:
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var w := 400.0 * s
+	var r := Rect2(vp.x * 0.5 - w * 0.5, vp.y - 80.0 * s, w, 34.0 * s)
+	c.draw_rect(r.grow(3.0 * s), Color(0, 0, 0, 0.5))
+	var fill := Rect2(r.position, Vector2(r.size.x * clamp(p.nitro, 0.0, 1.0), r.size.y))
+	var col := Color(0.2, 0.8, 1.0)
+	if p.nitro >= 0.999:
+		col = Color(1.0, 0.5, 0.1)
+	c.draw_rect(fill, col)
+	c.draw_rect(r, Color(1, 1, 1, 0.8), false, 2.0)
+	c.draw_string(ThemeDB.fallback_font, r.position + Vector2(10.0 * s, 24.0 * s), "NITRO", HORIZONTAL_ALIGNMENT_LEFT, -1, int(18.0 * s), Color(1, 1, 1, 0.9))
