@@ -1,0 +1,133 @@
+extends Node3D
+# ============================================================
+#  NITRO RUSH - procedural arcade racer inspired by Asphalt Nitro
+#  Track, cars, neon city, HUD and audio are all generated in code.
+#  Godot 4.3, no external assets. Car forward = local +Z.
+# ============================================================
+
+const TOTAL_LAPS := 3
+const RIVAL_COUNT := 4
+const MAX_SPEED := 52.0        # m/s (~187 km/h)
+const NITRO_SPEED := 78.0      # m/s (~280 km/h)
+const ACCEL := 24.0
+const TURN_RATE := 1.6
+const DRIFT_TURN_RATE := 2.9
+const ROAD_HALF := 10.0
+const NITRO_DRAIN := 0.28
+const DRIFT_FILL := 0.32
+const SEG := 4.0
+
+enum GState { MENU, COUNTDOWN, RACE, FINISH }
+
+var state: int = GState.MENU
+var state_t := 0.0
+var race_time := 0.0
+var go_timer := 3.2
+var paused := false
+var finish_rank := 1
+var menu_t := 0.0
+
+var track_pts: Array[Vector3] = []
+var track_tan: Array[Vector3] = []
+var cum: Array[float] = []
+var track_len := 0.0
+var n_pts := 0
+
+var cars: Array = []
+var player: CarState = null
+
+var btn := {}
+var btn_rects := {}
+var touch_map := {}
+
+var cam: Camera3D = null
+var painter: Control = null
+var title_lbl: Label
+var sub_lbl: Label
+var hint_lbl: Label
+var count_lbl: Label
+var flash_lbl: Label
+var result_lbl: Label
+var paused_lbl: Label
+var speed_lbl: Label
+var lap_lbl: Label
+var pos_lbl: Label
+var time_lbl: Label
+var puffs: Array = []
+var audio_engine: AudioStreamPlayer = null
+var audio_nitro: AudioStreamPlayer = null
+var shake := 0.0
+var flash_t := 0.0
+
+class CarState extends RefCounted:
+	var node: Node3D = null
+	var pos: Vector3 = Vector3.ZERO
+	var heading := 0.0
+	var speed := 0.0
+	var nitro := 0.35
+	var drifting := false
+	var drift_time := 0.0
+	var lap := 0
+	var seg := 0
+	var prog := 0.0
+	var prev_prog := 0.0
+	var lap_start := 0.0
+	var best_lap := -1.0
+	var total_time := 0.0
+	var finished := false
+	var is_player := false
+	var cname := "RIVAL"
+	var ai_offset := 0.0
+	var ai_speed := 46.0
+	var color := Color(1.0, 0.2, 0.1)
+	var flame_l: MeshInstance3D = null
+	var flame_r: MeshInstance3D = null
+	var smoke_t := 0.0
+
+class HUDPainter extends Control:
+	var paint_cb: Callable = Callable()
+	func _draw() -> void:
+		if paint_cb.is_valid():
+			paint_cb.call(self)
+
+func _ready() -> void:
+	randomize()
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	build_world()
+	build_track()
+	build_city()
+	build_start_line()
+	build_cars()
+	build_audio()
+	build_hud()
+
+func build_world() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.02, 0.02, 0.06)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.25, 0.28, 0.45)
+	env.ambient_light_energy = 1.2
+	env.glow_enabled = true
+	env.glow_strength = 1.1
+	env.glow_bloom = 0.05
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.light_color = Color(0.7, 0.75, 1.0)
+	sun.light_energy = 0.5
+	sun.rotation_degrees = Vector3(-55.0, 30.0, 0.0)
+	add_child(sun)
+	var ground := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1200.0, 1200.0)
+	var gm := StandardMaterial3D.new()
+	gm.albedo_color = Color(0.03, 0.035, 0.06)
+	pm.material = gm
+	ground.mesh = pm
+	add_child(ground)
+	cam = Camera3D.new()
+	cam.fov = 68.0
+	cam.current = true
+	add_child(cam)

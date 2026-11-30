@@ -1,0 +1,55 @@
+
+func build_strip(off_a: float, off_b: float, y: float, mat: StandardMaterial3D, step: int) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(mat)
+	for i in range(0, n_pts, step):
+		var j := (i + 1) % n_pts
+		var ri := right_of(i)
+		var rj := right_of(j)
+		var a1: Vector3 = track_pts[i] + ri * off_a + Vector3(0, y, 0)
+		var a2: Vector3 = track_pts[i] + ri * off_b + Vector3(0, y, 0)
+		var b1: Vector3 = track_pts[j] + rj * off_b + Vector3(0, y, 0)
+		var b2: Vector3 = track_pts[j] + rj * off_a + Vector3(0, y, 0)
+		st.set_normal(Vector3.UP)
+		st.add_vertex(a1)
+		st.add_vertex(a2)
+		st.add_vertex(b1)
+		st.add_vertex(a1)
+		st.add_vertex(b1)
+		st.add_vertex(b2)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	add_child(mi)
+
+# ============================================================
+#  Neon city (MultiMesh buildings)
+# ============================================================
+func build_city() -> void:
+	var configs := [
+		{ "count": 90, "dmin": 14.0, "dmax": 40.0, "hmin": 8.0, "hmax": 30.0, "col": Color(0.09, 0.10, 0.18) },
+		{ "count": 60, "dmin": 40.0, "dmax": 80.0, "hmin": 10.0, "hmax": 45.0, "col": Color(0.12, 0.09, 0.19) },
+		{ "count": 40, "dmin": 150.0, "dmax": 260.0, "hmin": 25.0, "hmax": 80.0, "col": Color(0.08, 0.08, 0.14) },
+	]
+	for cfg in configs:
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = cfg["col"]
+		var bx := BoxMesh.new()
+		bx.size = Vector3.ONE
+		bx.material = mat
+		var count: int = cfg["count"]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.instance_count = count
+		for i in count:
+			var ti := randi() % n_pts
+			var side := 1.0 if randf() < 0.5 else -1.0
+			var d: float = randf_range(cfg["dmin"], cfg["dmax"])
+			var h: float = randf_range(cfg["hmin"], cfg["hmax"])
+			var w := randf_range(4.0, 10.0)
+			var dep := randf_range(4.0, 10.0)
+			var p: Vector3 = track_pts[ti] + right_of(ti) * side * (ROAD_HALF + d)
+			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(w, h, dep)), Vector3(p.x, h * 0.5, p.z)))
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		add_child(mi)

@@ -1,0 +1,82 @@
+
+# ============================================================
+#  Track generation (closed Catmull-Rom loop)
+# ============================================================
+func catmull(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
+	var t2 := t * t
+	var t3 := t2 * t
+	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+
+func right_of(i: int) -> Vector3:
+	var t := track_tan[wrapi(i, 0, n_pts)]
+	return Vector3(-t.z, 0.0, t.x).normalized()
+
+func build_track() -> void:
+	var radii := [150.0, 178.0, 138.0, 190.0, 152.0, 128.0, 168.0, 146.0, 162.0, 132.0, 182.0, 150.0]
+	var n := radii.size()
+	var ctrl: Array[Vector2] = []
+	for i in n:
+		var a := TAU * i / n
+		ctrl.append(Vector2(cos(a), sin(a)) * radii[i])
+	for i in n:
+		var p0: Vector2 = ctrl[wrapi(i - 1, 0, n)]
+		var p1: Vector2 = ctrl[i]
+		var p2: Vector2 = ctrl[wrapi(i + 1, 0, n)]
+		var p3: Vector2 = ctrl[wrapi(i + 2, 0, n)]
+		var steps := int((p2 - p1).length() / SEG) + 1
+		for s in steps:
+			var v := catmull(p0, p1, p2, p3, float(s) / steps)
+			track_pts.append(Vector3(v.x, 0.0, v.y))
+	n_pts = track_pts.size()
+	for i in n_pts:
+		var a := track_pts[wrapi(i - 1, 0, n_pts)]
+		var b := track_pts[wrapi(i + 1, 0, n_pts)]
+		track_tan.append((b - a).normalized())
+	cum.append(0.0)
+	for i in range(1, n_pts):
+		cum.append(cum[i - 1] + track_pts[i].distance_to(track_pts[i - 1]))
+	track_len = cum[n_pts - 1] + track_pts[0].distance_to(track_pts[n_pts - 1])
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var road_mat := StandardMaterial3D.new()
+	road_mat.albedo_color = Color(0.12, 0.12, 0.15)
+	road_mat.roughness = 0.7
+	road_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(road_mat)
+	for i in n_pts:
+		var j := (i + 1) % n_pts
+		var a2: Vector3 = track_pts[i]
+		var b2: Vector3 = track_pts[j]
+		var ri := right_of(i)
+		var rj := right_of(j)
+		st.set_normal(Vector3.UP)
+		st.add_vertex(a2 - ri * ROAD_HALF)
+		st.add_vertex(a2 + ri * ROAD_HALF)
+		st.add_vertex(b2 + rj * ROAD_HALF)
+		st.add_vertex(a2 - ri * ROAD_HALF)
+		st.add_vertex(b2 + rj * ROAD_HALF)
+		st.add_vertex(b2 - rj * ROAD_HALF)
+	var road := MeshInstance3D.new()
+	road.mesh = st.commit()
+	add_child(road)
+	var cyan := StandardMaterial3D.new()
+	cyan.albedo_color = Color(0.1, 1.0, 1.0)
+	cyan.emission_enabled = true
+	cyan.emission = Color(0.1, 0.9, 1.0)
+	cyan.emission_energy_multiplier = 2.0
+	cyan.cull_mode = BaseMaterial3D.CULL_DISABLED
+	build_strip(ROAD_HALF - 0.6, ROAD_HALF, 0.02, cyan, 1)
+	var mag := StandardMaterial3D.new()
+	mag.albedo_color = Color(1.0, 0.2, 0.8)
+	mag.emission_enabled = true
+	mag.emission = Color(1.0, 0.1, 0.7)
+	mag.emission_energy_multiplier = 2.0
+	mag.cull_mode = BaseMaterial3D.CULL_DISABLED
+	build_strip(-ROAD_HALF, -(ROAD_HALF - 0.6), 0.02, mag, 1)
+	var white := StandardMaterial3D.new()
+	white.albedo_color = Color(0.9, 0.9, 0.9)
+	white.emission_enabled = true
+	white.emission = Color(0.8, 0.8, 0.8)
+	white.emission_energy_multiplier = 0.4
+	white.cull_mode = BaseMaterial3D.CULL_DISABLED
+	build_strip(-0.18, 0.18, 0.015, white, 3)
