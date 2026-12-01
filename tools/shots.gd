@@ -10,8 +10,11 @@ var chapter := 0
 var noshadow := false
 var hide: Array = []
 var force_quality := -1
+var phone := false
 
 func _ready() -> void:
+	if phone:
+		DisplayServer.window_set_size(Vector2i(720, 1560))
 	for a in OS.get_cmdline_user_args():
 		var s := str(a)
 		if s.begins_with("--out="):
@@ -23,6 +26,8 @@ func _ready() -> void:
 			for part in s.split("=")[1].split(","):
 				want.append(int(part))
 			shots = want
+		if s == "--phone":
+			phone = true
 		if s == "--noshadow":
 			noshadow = true
 		if s.begins_with("--quality="):

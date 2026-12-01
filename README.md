@@ -10,28 +10,34 @@ car-to-car takedowns, drift scoring, and an upgrade economy that saves your prog
 
 ## 📥 Get it
 
-**Phone (APK)**
+### Phone (APK) — pick your architecture if you know it
 
-1. Open this repo on your phone
-2. Tap **Releases**
-3. Download **NitroRush.apk**
-4. Install it — allow "install unknown apps" when Android asks
+| Download | Size | Use this if |
+|---|---|---|
+| [NitroRush-arm64.apk](https://github.com/mwengemessach-debug/nitro-rush/releases/download/latest/NitroRush-arm64.apk) | 40 MB | Any phone from ~2017 on (most phones) |
+| [NitroRush-armv7.apk](https://github.com/mwengemessach-debug/nitro-rush/releases/download/latest/NitroRush-armv7.apk) | 42 MB | Older / very cheap 32-bit phones |
+| [NitroRush.apk](https://github.com/mwengemessach-debug/nitro-rush/releases/download/latest/NitroRush.apk) | 64 MB | Don't know? Start here — works on both |
 
-**Browser (no install)**
+Install: tap the file, allow "install unknown apps" for your browser or Files
+app, then Install. Android will warn once because it is a sideload.
 
-The same game exports to WebAssembly and runs in a browser, single-threaded
-so it needs no COOP/COEP headers and works on any static host:
+**Runs on OpenGL ES 3.0** — no Vulkan required — so it works on low-end
+handsets. Graphics quality auto-detects, and you can override it in the garage
+with **Q**. See [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+### Browser (no install)
+
+[`nitrorush-web.zip`](https://github.com/mwengemessach-debug/nitro-rush/releases/download/latest/nitrorush-web.zip)
+— unzip behind any static server and open `index.html`. Single-threaded
+WebAssembly, so it needs no special headers.
 
 ```bash
 godot --headless --export-release "Web" build/web/index.html
 cd build/web && python3 -m http.server 8081
 ```
 
-Or grab `nitrorush-web.zip` from Releases, unzip it behind any static server,
-and open `index.html`. Audio needs one click, as browsers require.
-
-Both are built from the same `scripts/parts/*.txt` source. GitHub Actions
-builds the APK on every push to `main`.
+Both come from the same `scripts/parts/*.txt` source. CI builds them on every
+push to `main`, and **refuses to publish if the soak test fails**.
 
 ## 🎮 How to play
 
