@@ -97,6 +97,12 @@ if [ ! -f builds/NitroRush.apk ]; then
   cat export_presets.cfg
   exit 1
 fi
+# Split builds: the universal APK carries both CPU architectures and is ~67 MB,
+# which is a lot of data on a Ugandan mobile plan. Each split is roughly half.
+set +e
+./Godot_v4.3-stable_linux.x86_64 --headless --export-debug "Android arm64" builds/NitroRush-arm64.apk 2>&1 | tail -3
+./Godot_v4.3-stable_linux.x86_64 --headless --export-debug "Android armv7" builds/NitroRush-armv7.apk 2>&1 | tail -3
+set -e
 ls -la builds/
 
 echo "=== [6b/7] Web export (same source, wasm) ==="
@@ -132,6 +138,15 @@ REL_ID=$(curl -sf -X POST -H "$AUTH" -H "Accept: application/vnd.github.v3+json"
 curl -sf -X POST -H "$AUTH" -H "Content-Type: application/vnd.android.package-archive" \
   --data-binary @builds/NitroRush.apk \
   "$UP/releases/$REL_ID/assets?name=NitroRush.apk"
+
+for a in NitroRush-arm64.apk NitroRush-armv7.apk; do
+  if [ -f "builds/$a" ]; then
+    curl -sf -X POST -H "$AUTH" -H "Content-Type: application/vnd.android.package-archive" \
+      --data-binary @"builds/$a" \
+      "$UP/releases/$REL_ID/assets?name=$a"
+    echo "uploaded $a"
+  fi
+done
 
 # The web build is uploaded too. This release is recreated from scratch on
 # every push, so anything uploaded by hand disappears -- it has to be built
