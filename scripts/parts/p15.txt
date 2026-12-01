@@ -173,12 +173,17 @@ func _apply_livery(model: Node3D, tint: Color) -> void:
 	var seen := {}
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
 		var mesh_inst := mi as MeshInstance3D
-		if mesh_inst.mesh == null:
+		if mesh_inst == null:
 			continue
-		for i in mesh_inst.mesh.get_surface_count():
+		# a MeshInstance3D can outlive its mesh when the world is torn down and
+		# rebuilt mid-frame; dereferencing it is a hard crash, not a warning
+		var src_mesh: Variant = mesh_inst.mesh
+		if src_mesh == null or not (src_mesh is Mesh):
+			continue
+		for i in (src_mesh as Mesh).get_surface_count():
 			var mat: Variant = mesh_inst.get_surface_override_material(i)
 			if mat == null:
-				mat = mesh_inst.mesh.surface_get_material(i)
+				mat = (src_mesh as Mesh).surface_get_material(i)
 			if not (mat is StandardMaterial3D):
 				continue
 			var std := mat as StandardMaterial3D

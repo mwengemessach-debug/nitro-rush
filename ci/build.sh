@@ -60,9 +60,22 @@ mkdir -p "$HOME/.config/godot"
 } > "$HOME/.config/godot/editor_settings-4.tres"
 cp "$HOME/.config/godot/editor_settings-4.tres" "$HOME/.config/godot/editor_settings-4.3.tres"
 
-echo "=== [6/7] Assemble game, import, export APK ==="
+echo "=== [6/7] Assemble game, import, test, export APK ==="
 cat scripts/parts/p*.txt > scripts/main.gd
 echo "main.gd assembled: $(wc -l < scripts/main.gd) lines"
+
+# The soak test gates the build. If it fails, no APK is published -- an
+# untested binary reaching the release page is how the blank-screen build
+# shipped in the first place.
+set +e
+./Godot_v4.3-stable_linux.x86_64 --headless --path . tools/android_test.tscn 2>&1 | tail -25
+TEST_RC=${PIPESTATUS[0]}
+set -e
+if [ "$TEST_RC" != "0" ]; then
+  echo "!!! SOAK TEST FAILED (rc=$TEST_RC) - refusing to publish an untested APK"
+  exit 1
+fi
+echo "soak test passed"
 ./Godot_v4.3-stable_linux.x86_64 --headless --import . > import.log 2>&1 || true
 ./Godot_v4.3-stable_linux.x86_64 --headless --import . >> import.log 2>&1 || true
 mkdir -p builds

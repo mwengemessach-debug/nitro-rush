@@ -111,25 +111,17 @@ class HUDPainter extends Control:
 func _ready() -> void:
 	randomize()
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	# career first: chapter_index decides which hero car gets built below
+	# --- STAGED BOOT -------------------------------------------------------
+	# This used to build the track, 89 car models, the whole city and the
+	# presence pass in a single _ready(). On a low-end phone that is several
+	# seconds of a black window, and on a slow enough device Android kills the
+	# app for not responding before the first frame ever arrives. Everything
+	# below still runs in the same order, but in slices with a frame between
+	# each, so the screen is alive and drawing from the first 100 ms.
 	init_cloud()
 	load_career()
-	build_world()
-	build_track()
-	apply_road_texture()
-	build_pickups()
-	build_city()
-	build_start_line()
-	load_fleet()
-	build_cars()
-	build_audio()
-	build_hud()
-	build_story_audio()
-	apply_district()
-	build_presence()
-	layout_hud(get_viewport().get_visible_rect().size)
-	# pull the cloud copy once the world exists, so a restore can rebuild cars
-	cloud_pull()
+	set_process(true)
+	_boot_stage = 0
 
 func build_world() -> void:
 	var env := Environment.new()
@@ -603,6 +595,10 @@ func make_label(text: String, size: int, color: Color) -> Label:
 	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
 	l.add_theme_constant_override("outline_size", 6)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# A zero-width Label clips its own text to nothing. Give every label the
+	# full width by default; callers that want a box set their own size after.
+	l.size = Vector2(1280, 0)
+	l.custom_minimum_size = Vector2(0, 0)
 	return l
 
 func build_hud() -> void:
@@ -612,16 +608,22 @@ func build_hud() -> void:
 	painter.paint_cb = Callable(self, "hud_paint")
 	add_child(painter)
 
+	# A Label with no size clips its own text. These two used a CENTER_TOP
+	# anchor but never set width or alignment, which left them a zero-width
+	# rectangle: the boot screen was genuinely blank on a phone.
 	title_lbl = make_label("NITRO RUSH", 74, Color(1.0, 0.78, 0.16))
-	title_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	title_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_lbl.position.y = 140
 	add_child(title_lbl)
 	sub_lbl = make_label("K A M P A L A", 30, Color(0.25, 0.95, 0.72))
-	sub_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	sub_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub_lbl.position.y = 220
 	add_child(sub_lbl)
 	hint_lbl = make_label("The fastest way out of Katwe is sideways", 22, Color(1, 1, 1, 0.80))
-	hint_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	hint_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_lbl.position.y = 330
 	add_child(hint_lbl)
 	count_lbl = make_label("", 120, Color(1, 1, 1))
@@ -630,7 +632,8 @@ func build_hud() -> void:
 	count_lbl.visible = false
 	add_child(count_lbl)
 	flash_lbl = make_label("", 34, Color(0.4, 1.0, 1.0))
-	flash_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	flash_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	flash_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	flash_lbl.position.y = 380
 	flash_lbl.visible = false
 	add_child(flash_lbl)
@@ -856,6 +859,13 @@ func restart() -> void:
 func _process(delta: float) -> void:
 	if paused:
 		return
+	if not _boot_done:
+		tick_boot(delta)
+		# keep the canvas repainting so the loading message is never a still
+		if painter != null:
+			painter.queue_redraw()
+		return
+	tick_perf(delta)
 	tick_dialogue(delta)
 	tick_story_audio(delta)
 	tick_money(delta)
@@ -889,6 +899,7 @@ func _process(delta: float) -> void:
 		update_drift_chain(player, delta)
 		update_pickups(delta)
 		update_drivetrain(player, delta)
+		tick_ghost(player, delta)
 		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)
@@ -1123,17 +1134,25 @@ func advance(c: CarState, delta: float, boosting: bool) -> void:
 			spawn_puff(c.pos)
 
 func on_lap(c: CarState) -> void:
+	# NOTE: lap_start is deliberately NOT touched here. The branch below is
+	# what measures and records the lap; an earlier version of the ghost hook
+	# reset lap_start first, which made every lap time come out as 0.00 s.
+	if c.is_player and race_time - c.lap_start > 1.0:
+		ghost_on_lap(race_time - c.lap_start)
 	c.lap += 1
 	if c.lap >= TOTAL_LAPS and not c.finished:
 		c.finished = true
 		c.total_time = race_time
 		if c.is_player:
+			c.lap_start = race_time
+			ghost_start_lap()
 			finish_player()
 	elif c.is_player and not c.finished:
 		var lt := race_time - c.lap_start
 		if c.best_lap < 0.0 or lt < c.best_lap:
 			c.best_lap = lt
 		c.lap_start = race_time
+		ghost_start_lap()
 		flash("LAP %d / %d" % [c.lap + 1, TOTAL_LAPS], 1.0)
 
 func check_finish_order() -> void:
@@ -1166,7 +1185,10 @@ func finish_player() -> void:
 #  Camera
 # ============================================================
 func orbit_camera_menu(delta: float) -> void:
-	if cam_override:
+	if cam_override or cam == null:
+		return
+	# nothing may read track_pts[0] before the circuit exists
+	if track_pts.is_empty():
 		return
 	var a := menu_t * 0.15
 	var c0 := track_pts[0]
@@ -1466,12 +1488,17 @@ func _apply_livery(model: Node3D, tint: Color) -> void:
 	var seen := {}
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
 		var mesh_inst := mi as MeshInstance3D
-		if mesh_inst.mesh == null:
+		if mesh_inst == null:
 			continue
-		for i in mesh_inst.mesh.get_surface_count():
+		# a MeshInstance3D can outlive its mesh when the world is torn down and
+		# rebuilt mid-frame; dereferencing it is a hard crash, not a warning
+		var src_mesh: Variant = mesh_inst.mesh
+		if src_mesh == null or not (src_mesh is Mesh):
+			continue
+		for i in (src_mesh as Mesh).get_surface_count():
 			var mat: Variant = mesh_inst.get_surface_override_material(i)
 			if mat == null:
-				mat = mesh_inst.mesh.surface_get_material(i)
+				mat = (src_mesh as Mesh).surface_get_material(i)
 			if not (mat is StandardMaterial3D):
 				continue
 			var std := mat as StandardMaterial3D
@@ -1891,7 +1918,7 @@ func _restyle_road(d: Dictionary) -> void:
 			continue
 		var std := mat as StandardMaterial3D
 		# the wide flat dark surface under the neon strips is the road itself
-		if m.mesh.get_surface_count() > 0 and std.emission_enabled == false \
+		if m.mesh != null and (m.mesh as Mesh).get_surface_count() > 0 and std.emission_enabled == false \
 				and std.albedo_color.v < 0.35 and std.albedo_color.s < 0.4:
 			std.albedo_color = d["road"]
 			std.roughness = 0.92
@@ -2744,6 +2771,10 @@ func draw_garage(c: Control) -> void:
 	var header := "GARAGE  -  after \"%s\"" % str(ch["title"])
 	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.15), header,
 		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(30.0 * s), Color(0.85, 0.92, 1.0))
+	# graphics tier, and how to change it, right where a player is setting up
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.245),
+		"GRAPHICS: %s   (Q to change)" % quality_label(),
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(18.0 * s), Color(0.55, 0.85, 1.0))
 	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.21), format_money(money()),
 		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(40.0 * s), Color(0.35, 1.0, 0.55))
 	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.255),
@@ -2827,6 +2858,9 @@ func garage_key(keycode: int) -> bool:
 		KEY_1, KEY_2, KEY_3, KEY_4:
 			try_buy(str((UPGRADES[keycode - KEY_1] as Dictionary)["id"]))
 			return true
+		KEY_Q:
+			flash("GRAPHICS: " + cycle_quality_pref(), 1.4)
+			return true
 		KEY_SPACE, KEY_ENTER, KEY_ESCAPE:
 			close_garage()
 			return true
@@ -2870,7 +2904,9 @@ func layout_hud(vp: Vector2) -> void:
 		flash_lbl.add_theme_font_size_override("font_size", int(34.0 * s))
 		# the drift readout owns the centre of the screen now, so the money
 		# pop has to sit above it rather than through it
-		flash_lbl.position.y = vp.y * 0.105
+		flash_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		flash_lbl.size = Vector2(vp.x, 44.0 * s)
+		flash_lbl.position = Vector2(0.0, vp.y * 0.105)
 	if count_lbl != null:
 		count_lbl.add_theme_font_size_override("font_size", int(110.0 * s))
 		count_lbl.position.y = vp.y * 0.42
@@ -4580,10 +4616,14 @@ func _lit_windows(night: bool) -> void:
 		if not (mi is MultiMeshInstance3D):
 			continue
 		var mm := (mi as MultiMeshInstance3D).multimesh
-		if mm == null or mm.mesh == null:
+		if mm == null:
 			continue
-		for s in mm.mesh.get_surface_count():
-			var mat: Variant = mm.mesh.surface_get_material(s)
+		var mres: Variant = mm.mesh
+		if mres == null or not (mres is Mesh):
+			continue
+		var lm := mres as Mesh
+		for s in lm.get_surface_count():
+			var mat: Variant = lm.surface_get_material(s)
 			if not (mat is StandardMaterial3D):
 				continue
 			var std := (mat as StandardMaterial3D)
@@ -4645,12 +4685,15 @@ func _brighten_car_materials(root: Node3D, night: bool) -> void:
 		return
 	for mi in (model as Node3D).find_children("*", "MeshInstance3D", true, false):
 		var mesh_inst := mi as MeshInstance3D
-		if mesh_inst.mesh == null:
+		if mesh_inst == null:
 			continue
-		for i in mesh_inst.mesh.get_surface_count():
+		var bm: Variant = mesh_inst.mesh
+		if bm == null or not (bm is Mesh):
+			continue
+		for i in (bm as Mesh).get_surface_count():
 			var mat: Variant = mesh_inst.get_surface_override_material(i)
 			if not (mat is StandardMaterial3D):
-				mat = mesh_inst.mesh.surface_get_material(i)
+				mat = (bm as Mesh).surface_get_material(i)
 			if not (mat is StandardMaterial3D):
 				continue
 			var std := mat as StandardMaterial3D
@@ -4682,3 +4725,475 @@ func update_horizon() -> void:
 	if cam == null:
 		return
 	_horizon_root.position = Vector3(cam.global_position.x, 0.0, cam.global_position.z)
+
+
+# ------------------------------------------------------------ staged boot
+## Runs the world build one slice per frame. Nothing here changes what is
+## built, only when: the point is that no single frame does all of it.
+var _boot_stage := 0
+var _boot_done := false
+var _boot_watchdog := 0.0
+var _boot_first_frame := -1
+var _boot_stage_ms := 0
+
+
+func tick_boot(delta: float) -> void:
+	if _boot_done:
+		return
+	_boot_stage_ms = Time.get_ticks_msec()
+	match _boot_stage:
+		0:
+			# the earliest possible proof of life
+			hud_check_resize()
+			show_boot_message("NITRO RUSH", "K A M P A L A", "loading...")
+			_boot_stage = 1
+		1:
+			build_world()
+			build_track()
+			_boot_stage = 2
+		2:
+			apply_road_texture()
+			build_pickups()
+			_show_loading("building the road")
+			_boot_stage = 3
+		3:
+			build_city()
+			build_start_line()
+			_boot_stage = 4
+		4:
+			load_fleet()
+			_boot_stage = 5
+		5:
+			build_cars()
+			_show_loading("bringing out the cars")
+			_boot_stage = 6
+		6:
+			build_audio()
+			build_hud()
+			build_story_audio()
+			_boot_stage = 7
+		7:
+			apply_district()
+			_boot_stage = 8
+		8:
+			build_presence()
+			_show_loading("painting the city")
+			_boot_stage = 9
+		9:
+			layout_hud(get_viewport().get_visible_rect().size)
+			start_menu_intro()
+			load_ghost()
+			_boot_done = true
+			var pref := saved_quality()
+			if pref >= 0:
+				quality_lock = pref
+				apply_quality(pref, "saved preference")
+			else:
+				apply_quality(detect_quality(), "boot detection")
+			# pull the cloud copy once the world exists, so a restore can
+			# rebuild cars against a finished scene
+			cloud_pull()
+
+
+## Title and subtitle without the full menu, so a slow device is looking at
+## something deliberate rather than a black screen while it builds.
+func show_boot_message(title: String, sub: String, hint: String) -> void:
+	if title_lbl != null:
+		title_lbl.text = title
+		title_lbl.visible = true
+	if sub_lbl != null:
+		sub_lbl.text = sub
+		sub_lbl.visible = true
+	if hint_lbl != null:
+		hint_lbl.text = hint
+		hint_lbl.visible = true
+	if painter != null:
+		painter.queue_redraw()
+
+
+func _show_loading(what: String) -> void:
+	if hint_lbl != null:
+		hint_lbl.text = what + "..."
+
+
+## Puts the menu into its finished state once the world exists.
+func start_menu_intro() -> void:
+	if title_lbl != null:
+		title_lbl.text = "NITRO RUSH"
+		title_lbl.visible = true
+	if sub_lbl != null:
+		sub_lbl.text = "K A M P A L A"
+		sub_lbl.visible = true
+	if hint_lbl != null:
+		hint_lbl.text = "The fastest way out of Katwe is sideways"
+		hint_lbl.visible = true
+	state = GState.MENU
+	state_t = 0.0
+
+
+# ============================================================
+#  PERFORMANCE — adaptive quality for low-end Android
+#  The target is a locked 30 fps on a phone with 2 GB of RAM and a Mali-400
+#  class GPU, and a stable 60 where the hardware allows it. Rather than a
+#  static "low" setting that makes a good phone look bad, this measures the
+#  real frame time every second and moves between four quality tiers.
+# ============================================================
+
+enum Q { POTATO, LOW, MEDIUM, HIGH }
+var quality: int = Q.MEDIUM
+var quality_lock := -1            # tools pin a tier; -1 means adaptive
+var _frame_ms_avg := 16.7
+var _perf_t := 0.0
+var _perf_frames := 0
+var _perf_cooldown := 0.0
+var _dpr_applied := 1.0
+var _bench_done := false
+var frame_budget_ms := 33.0        # 30 fps floor
+var _worst_frame_ms := 0.0
+var _hitch_count := 0
+
+## Render scale per tier. This is the single most effective lever on a weak
+## mobile GPU: fill rate, not polygon count, is what a Mali-400 runs out of.
+const Q_SCALE := [0.55, 0.68, 0.82, 1.0]
+const Q_CROWD := [0, 40, 90, 140]
+const Q_TRAVEL := [1, 1, 2, 2]
+const Q_SKID := [0, 64, 180, 288]
+const Q_SHADOW := [0, 512, 1024, 2048]
+
+
+func is_low_end() -> bool:
+	return quality <= Q.LOW
+
+
+## Picks a starting tier from the hardware before a single frame is drawn.
+## OS.get_processor_count() and the adapter name are the only reliable cheap
+## signals available at boot on Android.
+func detect_quality() -> int:
+	var cpus: int = OS.get_processor_count()
+	var adapter: String = RenderingServer.get_video_adapter_name().to_lower()
+	var tier: int = Q.HIGH
+	if OS.has_feature("mobile"):
+		tier = Q.MEDIUM
+		if cpus <= 4:
+			tier = Q.LOW
+		if cpus <= 2:
+			tier = Q.POTATO
+		# known slow / software renderers
+		for bad: String in ["mali-4", "adreno (tm) 3", "adreno (tm) 4", "powervr sgx",
+				"videocore", "swiftshader", "llvmpipe", "softpipe"]:
+			if adapter.contains(bad):
+				tier = Q.LOW if tier > Q.LOW else tier
+				break
+	if cpus <= 2 and tier > Q.LOW:
+		tier = Q.LOW
+	return tier
+
+
+func apply_quality(tier: int, reason: String = "") -> void:
+	quality = clampi(tier, Q.POTATO, Q.HIGH)
+	print("[Perf] quality -> %d (%s) adapter=%s cpus=%d" % [
+		quality, reason, RenderingServer.get_video_adapter_name(), OS.get_processor_count()])
+	# render resolution
+	var want: float = float(Q_SCALE[quality])
+	var vp := get_viewport()
+	if vp != null:
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		vp.scaling_3d_scale = want
+	_dpr_applied = want
+	# shadows
+	for c in get_children():
+		if c is DirectionalLight3D:
+			var sun := c as DirectionalLight3D
+			sun.shadow_enabled = quality >= Q.MEDIUM
+			if int(Q_SHADOW[quality]) > 0:
+				ProjectSettings.set_setting("rendering/lights_and_shadows/directional_shadow/size",
+					int(Q_SHADOW[quality]))
+			sun.directional_shadow_max_distance = 60.0 if is_low_end() else 140.0
+	# crowd density
+	if _crowd_mm != null and is_instance_valid(_crowd_mm):
+		_crowd_mm.visible = quality >= Q.LOW
+		if _crowd_mm.multimesh != null:
+			_crowd_mm.multimesh.visible_instance_count = int(Q_CROWD[quality])
+	# world density: fewer recycled city blocks on weak GPUs
+	if _travel_root != null and is_instance_valid(_travel_root):
+		var keep_all := quality >= Q.MEDIUM
+		for i in _travel_root.get_child_count():
+			var ch := _travel_root.get_child(i)
+			if ch is MultiMeshInstance3D:
+				(ch as MultiMeshInstance3D).visible = true
+		if not keep_all:
+			var n := _travel_root.get_child_count()
+			for i in n:
+				var ch := _travel_root.get_child(i)
+				if ch is MultiMeshInstance3D and i % 2 == 1:
+					(ch as MultiMeshInstance3D).visible = false
+	# skid marks
+	if _skid_mm != null and is_instance_valid(_skid_mm):
+		_skid_mm.visible = int(Q_SKID[quality]) > 0
+		if _skid_mm.multimesh != null:
+			_skid_mm.multimesh.visible_instance_count = int(Q_SKID[quality])
+	# effects and glow
+	for c in get_children():
+		if c is WorldEnvironment:
+			var env := (c as WorldEnvironment).environment
+			if env != null:
+				env.glow_enabled = quality >= Q.LOW
+				env.ssao_enabled = false          # never on this renderer
+				env.fog_enabled = quality >= Q.LOW
+	# HUD effects
+	_low_effects = quality <= Q.LOW
+
+
+var _low_effects := false
+
+
+## Measures real frame time and moves a tier when the budget is missed or
+## badly beaten. Hysteresis is deliberate: oscillating quality is worse than
+## sitting one tier too low.
+func tick_perf(delta: float) -> void:
+	if not _boot_done:
+		return
+	if quality_lock >= 0:
+		if quality != quality_lock:
+			apply_quality(quality_lock, "locked")
+		return
+	if _boot_first_frame < 0:
+		_boot_first_frame = Time.get_ticks_msec()
+	var ms := delta * 1000.0
+	# ignore the huge delta after a load or a pause
+	if ms > 250.0:
+		return
+	_frame_ms_avg = lerpf(_frame_ms_avg, ms, 0.06)
+	if ms > _worst_frame_ms:
+		_worst_frame_ms = ms
+	if ms > frame_budget_ms * 2.2:
+		_hitch_count += 1
+	_perf_frames += 1
+	_perf_t += delta
+	_perf_cooldown = maxf(0.0, _perf_cooldown - delta)
+	if _perf_t < 2.0 or _perf_cooldown > 0.0:
+		return
+	_perf_t = 0.0
+	var target_ms: float = frame_budget_ms
+	# chasing 60 is pointless on a 30 fps device; hold the tier once stable
+	if _frame_ms_avg > target_ms * 1.12 and quality > Q.POTATO:
+		apply_quality(quality - 1, "%.1fms over budget" % _frame_ms_avg)
+		_perf_cooldown = 6.0
+	elif _frame_ms_avg < target_ms * 0.55 and quality < Q.HIGH and _bench_done:
+		apply_quality(quality + 1, "%.1fms has headroom" % _frame_ms_avg)
+		_perf_cooldown = 10.0
+	_bench_done = true
+
+
+## Written to a file on the phone so a support report can be read without a
+## debugger attached. This is how the next round of tuning gets its evidence.
+func write_perf_report(extra: String = "") -> void:
+	var path := "user://perf_report.txt"
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_line("Nitro Rush performance report")
+	f.store_line("built: %s" % Time.get_datetime_string_from_system())
+	f.store_line("adapter: %s (%s)" % [
+		RenderingServer.get_video_adapter_name(),
+		RenderingServer.get_video_adapter_vendor()])
+	f.store_line("api: %s" % RenderingServer.get_video_adapter_api_version())
+	f.store_line("cpus: %d" % OS.get_processor_count())
+	f.store_line("os: %s" % OS.get_version())
+	f.store_line("model: %s" % OS.get_model_name())
+	f.store_line("screen: %s" % str(DisplayServer.screen_get_size()))
+	f.store_line("quality tier: %d" % quality)
+	f.store_line("avg frame: %.2f ms (%.0f fps)" % [_frame_ms_avg, 1000.0 / maxf(_frame_ms_avg, 0.01)])
+	f.store_line("worst frame: %.2f ms" % _worst_frame_ms)
+	f.store_line("hitches over 2.2x budget: %d" % _hitch_count)
+	f.store_line("render scale: %.2f" % _dpr_applied)
+	f.store_line(extra)
+	f.close()
+
+
+# ============================================================
+#  GHOST RIVAL — your own best lap, racing you
+#  NFS and Asphalt both keep a ghost/rival as the reason to run a track
+#  again. This records the player's best lap as a position trace and replays
+#  it as a translucent car next to you, so a solo time trial has an opponent.
+# ============================================================
+
+var ghost_path := "user://ghost_%s.json"
+var ghost: Node3D = null
+var ghost_trace: Array = []          # [t, angle, speed] per sample
+var ghost_t := 0.0
+var ghost_playing := false
+var _ghost_rec := []                 # this lap's trace
+var _ghost_rec_t := 0.0
+var _ghost_sample := 0
+var _ghost_lap_start := 0.0
+var _best_lap_by_track := {}
+
+
+func _ghost_file() -> String:
+	var d := current_district()
+	return ghost_path % str(d.get("id", "katwe"))
+
+
+func load_ghost() -> void:
+	ghost_trace.clear()
+	var p := _ghost_file()
+	if not FileAccess.file_exists(p):
+		return
+	var f := FileAccess.open(p, FileAccess.READ)
+	if f == null:
+		return
+	var data: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(data) != TYPE_ARRAY:
+		return
+	for row: Variant in data:
+		if typeof(row) == TYPE_ARRAY and (row as Array).size() >= 3:
+			ghost_trace.append(row)
+
+
+func save_ghost() -> void:
+	if _ghost_rec.size() < 8:
+		return
+	var f := FileAccess.open(_ghost_file(), FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify(_ghost_rec))
+	f.close()
+
+
+## Called every racing frame. Samples at 20 Hz, which is plenty for a car.
+func tick_ghost(p: CarState, delta: float) -> void:
+	if p == null:
+		return
+	if state == GState.RACE and not p.finished:
+		_ghost_rec_t += delta
+		if _ghost_rec_t >= 0.05:
+			_ghost_rec_t = 0.0
+			_ghost_rec.append([
+				snappedf(race_time - _ghost_lap_start, 0.01),
+				snappedf(p.heading, 0.001),
+				snappedf(p.prog, 0.1),
+			])
+	# replay
+	if not ghost_playing or ghost_trace.is_empty():
+		return
+	ghost_t += delta
+	var i := 0
+	while i < ghost_trace.size() - 1 and float(ghost_trace[i][0]) < ghost_t:
+		i += 1
+	if i >= ghost_trace.size() - 1:
+		_set_ghost_visible(false)
+		return
+	var a: Array = ghost_trace[i]
+	var nxt: Array = ghost_trace[mini(i + 1, ghost_trace.size() - 1)]
+	var t0: float = float(a[0])
+	var t1: float = float(nxt[0])
+	var k: float = 0.0
+	if t1 > t0:
+		k = clampf((ghost_t - t0) / (t1 - t0), 0.0, 1.0)
+	var prog: float = lerpf(float(a[2]), float(nxt[2]), k)
+	var hd: float = lerp_angle(float(a[1]), float(nxt[1]), k)
+	var idx := index_at_distance(prog)
+	_ensure_ghost()
+	if ghost == null or not is_instance_valid(ghost):
+		return
+	_set_ghost_visible(prog > 0.0 and state != GState.MENU)
+	ghost.position = Vector3(track_pts[idx].x, track_pts[idx].y, track_pts[idx].z)
+	ghost.rotation.y = hd
+
+
+func _ensure_ghost() -> void:
+	if ghost != null and is_instance_valid(ghost):
+		return
+	ghost = Node3D.new()
+	ghost.name = "Ghost"
+	# a simple shell rather than a full car: it has to read as "a rival is
+	# ahead of you", not as a second player, and it must cost almost nothing
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.9, 0.85, 4.3)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.55, 0.85, 1.0, 0.30)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.emission_enabled = true
+	mat.emission = Color(0.25, 0.65, 1.0)
+	mat.emission_energy_multiplier = 0.6
+	bm.material = mat
+	mi.mesh = bm
+	mi.position.y = 0.62
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ghost.add_child(mi)
+	add_child(ghost)
+
+
+func _set_ghost_visible(v: bool) -> void:
+	if ghost != null and is_instance_valid(ghost):
+		ghost.visible = v
+
+
+## Called when a lap completes: keep the trace if it beat the stored ghost.
+func ghost_on_lap(lap_time: float) -> void:
+	var better := true
+	if not ghost_trace.is_empty():
+		var stored: float = float(ghost_trace[ghost_trace.size() - 1][0])
+		better = lap_time < stored
+	if better and _ghost_rec.size() > 20:
+		ghost_trace = _ghost_rec.duplicate(true)
+		save_ghost()
+	_best_lap_by_track[str(current_district().get("id", "katwe"))] = lap_time
+	_ghost_rec = []
+	_ghost_rec_t = 0.0
+	ghost_t = 0.0
+	ghost_playing = not ghost_trace.is_empty()
+	_ensure_ghost()
+	_set_ghost_visible(false)
+
+
+func ghost_start_lap() -> void:
+	_ghost_lap_start = race_time
+	_ghost_rec = []
+	_ghost_rec_t = 0.0
+	ghost_t = 0.0
+	ghost_playing = not ghost_trace.is_empty()
+
+
+# ------------------------------------------------------------ quality setting
+## The solver picks a tier on its own, but a player who knows their phone is
+## weak should not have to trust an auto-detector. Persisted with the career.
+const QUALITY_NAMES := ["POTATO", "LOW", "MEDIUM", "HIGH"]
+
+
+func saved_quality() -> int:
+	var v: Variant = career.get("quality", -1)
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		return clampi(int(v), -1, Q.HIGH)
+	return -1
+
+
+func set_quality_pref(tier: int) -> void:
+	# -1 restores automatic
+	career["quality"] = clampi(tier, -1, Q.HIGH)
+	save_career()
+	if tier < 0:
+		quality_lock = -1
+		apply_quality(detect_quality(), "auto (player)")
+	else:
+		quality_lock = tier
+		apply_quality(tier, "player choice")
+
+
+## Called from the garage. Cycles AUTO -> POTATO -> LOW -> MEDIUM -> HIGH.
+func cycle_quality_pref() -> String:
+	var cur := int(career.get("quality", -1))
+	var nxt := cur + 1
+	if nxt > Q.HIGH:
+		nxt = -1
+	set_quality_pref(nxt)
+	return "AUTO" if nxt < 0 else str(QUALITY_NAMES[nxt])
+
+
+func quality_label() -> String:
+	var v := saved_quality()
+	return "AUTO" if v < 0 else str(QUALITY_NAMES[v])

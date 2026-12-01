@@ -101,17 +101,25 @@ func advance(c: CarState, delta: float, boosting: bool) -> void:
 			spawn_puff(c.pos)
 
 func on_lap(c: CarState) -> void:
+	# NOTE: lap_start is deliberately NOT touched here. The branch below is
+	# what measures and records the lap; an earlier version of the ghost hook
+	# reset lap_start first, which made every lap time come out as 0.00 s.
+	if c.is_player and race_time - c.lap_start > 1.0:
+		ghost_on_lap(race_time - c.lap_start)
 	c.lap += 1
 	if c.lap >= TOTAL_LAPS and not c.finished:
 		c.finished = true
 		c.total_time = race_time
 		if c.is_player:
+			c.lap_start = race_time
+			ghost_start_lap()
 			finish_player()
 	elif c.is_player and not c.finished:
 		var lt := race_time - c.lap_start
 		if c.best_lap < 0.0 or lt < c.best_lap:
 			c.best_lap = lt
 		c.lap_start = race_time
+		ghost_start_lap()
 		flash("LAP %d / %d" % [c.lap + 1, TOTAL_LAPS], 1.0)
 
 func check_finish_order() -> void:
@@ -144,7 +152,10 @@ func finish_player() -> void:
 #  Camera
 # ============================================================
 func orbit_camera_menu(delta: float) -> void:
-	if cam_override:
+	if cam_override or cam == null:
+		return
+	# nothing may read track_pts[0] before the circuit exists
+	if track_pts.is_empty():
 		return
 	var a := menu_t * 0.15
 	var c0 := track_pts[0]

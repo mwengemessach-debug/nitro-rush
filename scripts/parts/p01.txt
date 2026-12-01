@@ -111,25 +111,17 @@ class HUDPainter extends Control:
 func _ready() -> void:
 	randomize()
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	# career first: chapter_index decides which hero car gets built below
+	# --- STAGED BOOT -------------------------------------------------------
+	# This used to build the track, 89 car models, the whole city and the
+	# presence pass in a single _ready(). On a low-end phone that is several
+	# seconds of a black window, and on a slow enough device Android kills the
+	# app for not responding before the first frame ever arrives. Everything
+	# below still runs in the same order, but in slices with a frame between
+	# each, so the screen is alive and drawing from the first 100 ms.
 	init_cloud()
 	load_career()
-	build_world()
-	build_track()
-	apply_road_texture()
-	build_pickups()
-	build_city()
-	build_start_line()
-	load_fleet()
-	build_cars()
-	build_audio()
-	build_hud()
-	build_story_audio()
-	apply_district()
-	build_presence()
-	layout_hud(get_viewport().get_visible_rect().size)
-	# pull the cloud copy once the world exists, so a restore can rebuild cars
-	cloud_pull()
+	set_process(true)
+	_boot_stage = 0
 
 func build_world() -> void:
 	var env := Environment.new()

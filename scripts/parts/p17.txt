@@ -78,7 +78,7 @@ func _restyle_road(d: Dictionary) -> void:
 			continue
 		var std := mat as StandardMaterial3D
 		# the wide flat dark surface under the neon strips is the road itself
-		if m.mesh.get_surface_count() > 0 and std.emission_enabled == false \
+		if m.mesh != null and (m.mesh as Mesh).get_surface_count() > 0 and std.emission_enabled == false \
 				and std.albedo_color.v < 0.35 and std.albedo_color.s < 0.4:
 			std.albedo_color = d["road"]
 			std.roughness = 0.92

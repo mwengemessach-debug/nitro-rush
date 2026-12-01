@@ -10,6 +10,12 @@ config/description="Arcade nitro racing game inspired by Asphalt Nitro — drift
 run/main_scene="res://scenes/main.tscn"
 config/icon="res://icon.svg"
 config/features=PackedStringArray("4.3")
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0.02, 0.02, 0.05, 1)
+
+[debug]
+
+settings/stdout/print_fps=false
 
 [display]
 
@@ -18,12 +24,32 @@ window/size/viewport_height=720
 window/handheld/orientation=4
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
+window/vsync/vsync_mode=1
+window/energy_saving/keep_screen_on=true
 
 [rendering]
 
-renderer/rendering_method="mobile"
-environment/defaults/default_clear_color=Color(0.06, 0.07, 0.13, 1)
-
-[rendering]
-
+; COMPATIBILITY, not "mobile". The mobile renderer is Vulkan-only, and phones
+; without a Vulkan driver opened the window and never drew a single frame --
+; which is what a blank screen on a cheap Android handset looks like. The
+; Compatibility renderer runs on OpenGL ES 3.0, which every Android phone from
+; roughly 2014 onwards supports, and is also the fastest path on low-end GPUs.
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.02, 0.02, 0.05, 1)
 textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=0
+anti_aliasing/quality/screen_space_aa=0
+lights_and_shadows/directional_shadow/size=1024
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=0
+textures/default_filters/use_nearest_mipmap_filter=true
+textures/default_filters/anisotropic_filtering_level=0
+
+[physics]
+
+common/physics_ticks_per_second=60
+2d/run_on_separate_thread=false
+
+[threading]
+
+worker_pool/max_threads=2

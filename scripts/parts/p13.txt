@@ -5,6 +5,13 @@
 func _process(delta: float) -> void:
 	if paused:
 		return
+	if not _boot_done:
+		tick_boot(delta)
+		# keep the canvas repainting so the loading message is never a still
+		if painter != null:
+			painter.queue_redraw()
+		return
+	tick_perf(delta)
 	tick_dialogue(delta)
 	tick_story_audio(delta)
 	tick_money(delta)
@@ -38,6 +45,7 @@ func _process(delta: float) -> void:
 		update_drift_chain(player, delta)
 		update_pickups(delta)
 		update_drivetrain(player, delta)
+		tick_ghost(player, delta)
 		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)

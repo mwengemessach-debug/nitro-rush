@@ -9,6 +9,7 @@ var _raced := false
 var chapter := 0
 var noshadow := false
 var hide: Array = []
+var force_quality := -1
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -24,6 +25,8 @@ func _ready() -> void:
 			shots = want
 		if s == "--noshadow":
 			noshadow = true
+		if s.begins_with("--quality="):
+			force_quality = int(s.split("=")[1])
 		if s.begins_with("--hide="):
 			hide = s.split("=")[1].split(",")
 	DirAccess.make_dir_recursive_absolute(out_dir)
@@ -31,6 +34,10 @@ func _ready() -> void:
 	main.set("cloud_enabled", false)
 	add_child(main)
 	main.set("chapter_index", chapter)
+	if force_quality >= 0:
+		# captures are for judging the art, so pin the tier instead of letting
+		# the solver react to this machine's software renderer
+		main.set("quality_lock", force_quality)
 	for h in hide:
 		for c in main.get_children():
 			if c.name == h:

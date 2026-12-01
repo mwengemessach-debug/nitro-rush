@@ -432,6 +432,10 @@ func draw_garage(c: Control) -> void:
 	var header := "GARAGE  -  after \"%s\"" % str(ch["title"])
 	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.15), header,
 		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(30.0 * s), Color(0.85, 0.92, 1.0))
+	# graphics tier, and how to change it, right where a player is setting up
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.245),
+		"GRAPHICS: %s   (Q to change)" % quality_label(),
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(18.0 * s), Color(0.55, 0.85, 1.0))
 	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.21), format_money(money()),
 		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(40.0 * s), Color(0.35, 1.0, 0.55))
 	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.255),
@@ -515,6 +519,9 @@ func garage_key(keycode: int) -> bool:
 		KEY_1, KEY_2, KEY_3, KEY_4:
 			try_buy(str((UPGRADES[keycode - KEY_1] as Dictionary)["id"]))
 			return true
+		KEY_Q:
+			flash("GRAPHICS: " + cycle_quality_pref(), 1.4)
+			return true
 		KEY_SPACE, KEY_ENTER, KEY_ESCAPE:
 			close_garage()
 			return true
@@ -558,7 +565,9 @@ func layout_hud(vp: Vector2) -> void:
 		flash_lbl.add_theme_font_size_override("font_size", int(34.0 * s))
 		# the drift readout owns the centre of the screen now, so the money
 		# pop has to sit above it rather than through it
-		flash_lbl.position.y = vp.y * 0.105
+		flash_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		flash_lbl.size = Vector2(vp.x, 44.0 * s)
+		flash_lbl.position = Vector2(0.0, vp.y * 0.105)
 	if count_lbl != null:
 		count_lbl.add_theme_font_size_override("font_size", int(110.0 * s))
 		count_lbl.position.y = vp.y * 0.42

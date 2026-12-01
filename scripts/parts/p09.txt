@@ -1,14 +1,20 @@
 
+	# A Label with no size clips its own text. These two used a CENTER_TOP
+	# anchor but never set width or alignment, which left them a zero-width
+	# rectangle: the boot screen was genuinely blank on a phone.
 	title_lbl = make_label("NITRO RUSH", 74, Color(1.0, 0.78, 0.16))
-	title_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	title_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_lbl.position.y = 140
 	add_child(title_lbl)
 	sub_lbl = make_label("K A M P A L A", 30, Color(0.25, 0.95, 0.72))
-	sub_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	sub_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub_lbl.position.y = 220
 	add_child(sub_lbl)
 	hint_lbl = make_label("The fastest way out of Katwe is sideways", 22, Color(1, 1, 1, 0.80))
-	hint_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	hint_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_lbl.position.y = 330
 	add_child(hint_lbl)
 	count_lbl = make_label("", 120, Color(1, 1, 1))
@@ -17,7 +23,8 @@
 	count_lbl.visible = false
 	add_child(count_lbl)
 	flash_lbl = make_label("", 34, Color(0.4, 1.0, 1.0))
-	flash_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	flash_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	flash_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	flash_lbl.position.y = 380
 	flash_lbl.visible = false
 	add_child(flash_lbl)
