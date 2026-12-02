@@ -137,3 +137,10 @@ that chapter, so the story appears immediately; the first-tap cost went from
 
 `tools/boot_test.tscn` gates all of this in CI: boot budget, menu state,
 first-tap budget, story visible, story leads into a race, no freeze during it.
+
+| Boot milestone | Before | After |
+|---|---|---|
+| World built, loading screen finished | 2.1 s (no cap, could hang) | 2.1 s, 9 s watchdog per stage |
+| First tap -> story on screen | 949 ms freeze | ~0 ms |
+| Chapter change | ~950 ms stall | three frames, 80-130 ms each |
+| Worst frame during the story | 949 ms | 273 ms |
