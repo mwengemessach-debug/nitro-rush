@@ -12,13 +12,13 @@ const DRESS_BUDGET := 150
 
 # how many of each category, and how far back from the road they sit
 const DRESS_PLAN := [
-	{"dir": "residencial", "count": 40, "near": 12.5, "far": 26.0},
-	{"dir": "comercial",   "count": 28, "near": 12.0, "far": 24.0},
-	{"dir": "vegetacao",   "count": 46, "near": 10.5, "far": 26.0},
-	{"dir": "mobiliario",  "count": 26, "near": 10.0, "far": 16.0},
-	{"dir": "publicos",    "count": 12, "near": 14.0, "far": 28.0},
-	{"dir": "energia",     "count": 12, "near": 13.0, "far": 24.0},
-	{"dir": "industrial",  "count": 10, "near": 16.0, "far": 32.0},
+	{"dir": "residencial", "count": 62, "near": 12.5, "far": 30.0},
+	{"dir": "comercial",   "count": 44, "near": 12.0, "far": 28.0},
+	{"dir": "vegetacao",   "count": 74, "near": 10.5, "far": 30.0},
+	{"dir": "mobiliario",  "count": 54, "near": 10.0, "far": 18.0},
+	{"dir": "publicos",    "count": 20, "near": 14.0, "far": 32.0},
+	{"dir": "energia",     "count": 22, "near": 13.0, "far": 28.0},
+	{"dir": "industrial",  "count": 18, "near": 16.0, "far": 36.0},
 ]
 
 var world_dressing: Node3D = null
@@ -42,13 +42,28 @@ func _kit_models(dir_name: String) -> Array:
 
 
 ## Scatters the city kit along the racing line. Safe to call more than once.
+##
+## When instancing is available this hands off to build_kit_instances(), which
+## merges each kit model to one material and draws all its copies with a
+## single MultiMesh. The per-node path below is kept as a fallback: it costs
+## ~12 draw calls per building and is what made the frame time swing with
+## building count.
 func dress_city() -> void:
 	if world_dressing != null and is_instance_valid(world_dressing):
 		world_dressing.queue_free()
 	world_dressing = Node3D.new()
 	world_dressing.name = "KampalaCity"
 	add_child(world_dressing)
+	# The baked path needs the scene graph to be live: called from _ready, the
+	# new city node is not inside the tree yet and the merge would silently
+	# fall back to ~300 individual meshes.
+	if is_inside_tree():
+		if build_kit_instances():
+			return
+	_dress_city_unbatched()
 
+
+func _dress_city_unbatched() -> void:
 	var placed := 0
 	for plan: Dictionary in DRESS_PLAN:
 		var models := _kit_models(str(plan["dir"]))
@@ -84,7 +99,7 @@ func dress_city() -> void:
 			# keep buildings out of the racing surface
 			world_dressing.add_child(inst)
 			placed += 1
-	print("[Kampala] dressed the district with %d city pieces" % placed)
+	print("[Kampala] dressed the district with %d city pieces (unbatched fallback)" % placed)
 
 
 ## A gradient sky instead of the flat background colour.

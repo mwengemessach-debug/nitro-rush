@@ -76,6 +76,19 @@ if [ "$TEST_RC" != "0" ]; then
   exit 1
 fi
 echo "soak test passed"
+
+# Boot gate. The loading screen hanging is the worst failure mode this game
+# has, because it looks like the app is dead. Nothing ships unless boot, the
+# first tap and the story-to-race handoff all pass their budgets.
+set +e
+./Godot_v4.3-stable_linux.x86_64 --headless --path . tools/boot_test.tscn 2>&1 | tail -12
+BOOT_RC=${PIPESTATUS[0]}
+set -e
+if [ "$BOOT_RC" != "0" ]; then
+  echo "!!! BOOT TEST FAILED (rc=$BOOT_RC) - refusing to publish a build that may hang on load"
+  exit 1
+fi
+echo "boot test passed"
 ./Godot_v4.3-stable_linux.x86_64 --headless --import . > import.log 2>&1 || true
 ./Godot_v4.3-stable_linux.x86_64 --headless --import . >> import.log 2>&1 || true
 mkdir -p builds

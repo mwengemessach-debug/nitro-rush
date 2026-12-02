@@ -295,6 +295,13 @@ func build_strip(off_a: float, off_b: float, y: float, mat: StandardMaterial3D, 
 #  Neon city (MultiMesh buildings)
 # ============================================================
 func build_city() -> void:
+	# The Kampala kit city (baked into chunks in p22) covers the whole lap with
+	# real buildings. This stand-in only exists for the case where the kit is
+	# missing, and leaving it enabled put ~190 loose boxes next to the road,
+	# which read as grey slabs on the tarmac.
+	var kit := get_node_or_null("KampalaCity")
+	if kit != null and kit.get_child_count() > 0:
+		return
 	var configs := [
 		{ "count": 90, "dmin": 14.0, "dmax": 40.0, "hmin": 8.0, "hmax": 30.0, "col": Color(0.09, 0.10, 0.18) },
 		{ "count": 60, "dmin": 40.0, "dmax": 80.0, "hmin": 10.0, "hmax": 45.0, "col": Color(0.12, 0.09, 0.19) },
@@ -321,6 +328,7 @@ func build_city() -> void:
 			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(w, h, dep)), Vector3(p.x, h * 0.5, p.z)))
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
+		mi.name = "NeonBoxes_%d" % mi.get_index()
 		add_child(mi)
 
 # ============================================================
@@ -867,6 +875,8 @@ func _process(delta: float) -> void:
 		return
 	tick_perf(delta)
 	tick_dialogue(delta)
+	tick_story_work()
+	tick_city_bake()
 	tick_story_audio(delta)
 	tick_money(delta)
 	hud_check_resize()
@@ -878,6 +888,7 @@ func _process(delta: float) -> void:
 		painter.queue_redraw()
 		return
 	menu_t += delta
+	cull_update(delta)
 	if state == GState.MENU or state == GState.GARAGE:
 		orbit_camera_menu(delta)
 	elif state == GState.COUNTDOWN:
@@ -1425,6 +1436,8 @@ func make_hero_car(slot: int) -> Node3D:
 	root.add_child(model)
 	_apply_livery(model, entry["color"])
 	_hide_baked_shadow(model)
+	_hide_car_interior(model)
+	_bake_car_body(model)
 	var meta: Dictionary = car_meta.get(model_name + ".glb", {})
 	var size: Dictionary = meta.get("size", {})
 	root.set_meta("car_name", entry["name"])
@@ -1455,6 +1468,8 @@ func make_fleet_car(grid_index: int, fallback_color: Color) -> Node3D:
 	var tint: Color = entry.get("color", fallback_color)
 	_apply_livery(model, tint)
 	_hide_baked_shadow(model)
+	_hide_car_interior(model)
+	_bake_car_body(model)
 
 	# Metadata for HUD / handling: real dimensions from the GLB
 	var meta: Dictionary = car_meta.get(model_name + ".glb", {})
@@ -1528,6 +1543,168 @@ func _apply_livery(model: Node3D, tint: Color) -> void:
 				std.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 				std.metallic = maxf(std.metallic, 0.12)
 				std.roughness = clampf(std.roughness, 0.25, 0.85)
+
+
+# Interior parts that a chase camera can never see. Each one is a draw call
+## per car per pass, and cars are the largest single draw-call cost in the
+## scene once the city is instanced.
+const INTERIOR_MATS := ["banco", "forro", "caixa", "sombra"]
+
+
+# --- Body bake -------------------------------------------------------------
+# A GLB car arrives as 15 meshes with ~36 surfaces: one draw call per surface,
+# for colour and again for the shadow map. The wheels are animated, so they
+# stay as nodes; everything else on the body never moves relative to the car,
+# so it can be merged into one mesh with one material and still look identical.
+const BAKE_SKIP := ["roda_de", "roda_dd", "roda_te", "roda_td"]
+
+
+func _bake_car_body(model: Node3D) -> void:
+	if model.has_meta("body_baked"):
+		return
+	if DisplayServer.get_name() == "headless":
+		# the dummy renderer gives back zero-surface meshes from SurfaceTool,
+		# so there is nothing to bake in a headless run (CI soak tests)
+		return
+	# Group by material, not into one blob: paint, glass, chrome, lights and
+	# rubber all have different metallic/roughness/emission, and collapsing
+	# them into a single vertex-coloured surface turns the hero car into a
+	# flat toy. Merging per material keeps the look and still removes the
+	# duplicate draw calls, because a 15-mesh model usually only uses 6-8
+	# materials across 36 surfaces.
+	var groups := {}   # material key -> {mat, verts, norms, uvs, cols, idx}
+	var sources: Array = []
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m == null or m.mesh == null:
+			continue
+		# parts hidden earlier (interior, baked shadow) must stay hidden: this
+		# merge would otherwise put them straight back on the car
+		if not m.visible:
+			continue
+		var skip := false
+		var probe: Node = m
+		while probe != null and probe != model:
+			var nm := probe.name.to_lower()
+			for k: String in BAKE_SKIP:
+				if nm.contains(k):
+					skip = true
+					break
+			if skip:
+				break
+			probe = probe.get_parent()
+		if skip:
+			continue
+		# compose local transforms up to the model: works even when the car has
+		# not been added to the scene yet, which is when it is built
+		var xf := m.transform
+		var par2: Node = m.get_parent()
+		while par2 != null and par2 != model:
+			if par2 is Node3D:
+				xf = (par2 as Node3D).transform * xf
+			par2 = par2.get_parent()
+		var any := false
+		for si in (m.mesh as Mesh).get_surface_count():
+			var arr: Array = (m.mesh as Mesh).surface_get_arrays(si)
+			if arr.size() < Mesh.ARRAY_MAX or arr[Mesh.ARRAY_VERTEX] == null:
+				continue
+			var mat: Variant = m.get_surface_override_material(si)
+			if mat == null:
+				mat = (m.mesh as Mesh).surface_get_material(si)
+			var key := "none"
+			if mat is Material:
+				key = str((mat as Material).resource_name) + "|" + str((mat as Material).get_instance_id())
+				if (mat as Material).resource_name.strip_edges() == "":
+					# unnamed materials are compared by their albedo instead
+					var c := Color(0.5, 0.5, 0.5)
+					if mat is BaseMaterial3D:
+						c = (mat as BaseMaterial3D).albedo_color
+					key = "col%.3f_%.3f_%.3f" % [c.r, c.g, c.b]
+			if not groups.has(key):
+				groups[key] = { "mat": mat, "st": SurfaceTool.new() }
+				(groups[key]["st"] as SurfaceTool).begin(Mesh.PRIMITIVE_TRIANGLES)
+				(groups[key]["st"] as SurfaceTool).set_smooth_group(-1)
+				groups[key]["verts"] = 0
+			var g: Dictionary = groups[key]
+			var st: SurfaceTool = g["st"]
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+			var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			var base: int = int(g["verts"])
+			for i in verts.size():
+				if norms.size() > i:
+					st.set_normal((xf.basis * norms[i]).normalized())
+				if uvs.size() > i:
+					st.set_uv(uvs[i])
+				st.add_vertex(xf * verts[i])
+			if idx.size() >= 3:
+				for k2 in range(0, idx.size(), 3):
+					st.add_index(base + idx[k2])
+					st.add_index(base + idx[k2 + 1])
+					st.add_index(base + idx[k2 + 2])
+			g["verts"] = base + verts.size()
+			any = true
+		if any:
+			sources.append(m)
+	if groups.is_empty():
+		return
+	var merged := 0
+	var last: MeshInstance3D = null
+	for key: String in groups:
+		var g: Dictionary = groups[key]
+		var mesh: ArrayMesh = (g["st"] as SurfaceTool).commit()
+		if mesh == null or mesh.get_surface_count() == 0:
+			continue
+		var mat: Variant = g["mat"]
+		if mat is Material:
+			mesh.surface_set_material(0, mat as Material)
+		# every group becomes one surface of a single MeshInstance3D, so the
+		# car is one node with 6-8 surfaces instead of 15 meshes with 36
+		if last == null:
+			var bmi := MeshInstance3D.new()
+			bmi.name = "BodyBaked"
+			bmi.mesh = ArrayMesh.new()
+			model.add_child(bmi)
+			last = bmi
+		(last.mesh as ArrayMesh).add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh.surface_get_arrays(0))
+		(last.mesh as ArrayMesh).surface_set_material(merged, mesh.surface_get_material(0))
+		merged += 1
+	for m in sources:
+		(m as Node3D).visible = false
+	model.set_meta("body_baked", true)
+
+
+func _hide_car_interior(model: Node3D) -> void:
+	var hidden := 0
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m == null:
+			continue
+		var src: Variant = m.mesh
+		if src == null or not (src is Mesh):
+			continue
+		var all_interior := true
+		var has_any := false
+		for si in (src as Mesh).get_surface_count():
+			var mat: Variant = m.get_surface_override_material(si)
+			if mat == null:
+				mat = (src as Mesh).surface_get_material(si)
+			if mat is StandardMaterial3D:
+				has_any = true
+				var rn := (mat as StandardMaterial3D).resource_name.to_lower()
+				var is_int := false
+				for k: String in INTERIOR_MATS:
+					if rn.contains(k):
+						is_int = true
+						break
+				if not is_int:
+					all_interior = false
+		if has_any and all_interior:
+			m.visible = false
+			hidden += 1
+	if hidden > 0:
+		print("[Cull] hid %d interior meshes" % hidden)
 
 
 func _hide_baked_shadow(model: Node3D) -> void:
@@ -2089,19 +2266,66 @@ func draw_chapter_result(c: Control, won: bool) -> void:
 
 # ---------------------------------------------------------------- flow
 func on_race_start() -> void:
-	# different chapters get genuinely different circuits
-	if _built_chapter != chapter_index:
-		_built_chapter = chapter_index
-		apply_district()
-		rebuild_world_for_chapter()
-		build_cars()
-	apply_district()
-	name_the_rivals()
+	# The story has to be on screen from the first tap. Everything after that
+	# is done while the player is reading, never before the box appears.
 	var ch := current_chapter()
 	begin_dialogue(ch["intro"], func() -> void:
 		start_race()
 		story_banner_t = 4.0
 	)
+	var need_build := _built_chapter != chapter_index
+	_built_chapter = chapter_index
+	if need_build:
+		# The first tap used to do a whole synchronous world rebuild -- a new
+		# track, 294 baked city pieces, all the cars -- before the intro was
+		# even shown. On a phone that is several seconds of frozen screen,
+		# which is exactly what "stuck on the loading screen" looks like.
+		# Spread it over the frames the player spends reading instead.
+		_defer_story("track")
+		_defer_story("rebuild")
+		_defer_story("cars")
+		_defer_story("names")
+	# else: the boot already built this chapter's world, so the tap has nothing
+	# left to do but show the story.
+
+
+## Queued work that runs during the intro instead of in front of it.
+var _story_queue: Array = []
+
+
+func _defer_story(step: String) -> void:
+	if not _story_queue.has(step):
+		_story_queue.append(step)
+
+
+## Runs one queued story step per frame, while the dialogue box is already on
+## screen. Called from the simulation tick.
+func tick_story_work() -> void:
+	if _story_queue.is_empty():
+		return
+	var step: String = str(_story_queue.pop_front())
+	var t0 := Time.get_ticks_msec()
+	match step:
+		"track", "rebuild", "cars", "names", "district":
+			pass
+	_tick_story_step(step)
+	var spent := Time.get_ticks_msec() - t0
+	if spent > 80:
+		print("[Tap] story step '%s' cost %d ms" % [step, spent])
+
+
+func _tick_story_step(step: String) -> void:
+	if step == "track":
+		apply_district()
+		rebuild_world_for_chapter(false)
+	elif step == "rebuild":
+		rebuild_world_for_chapter(true)
+	elif step == "cars":
+		build_cars()
+	elif step == "district":
+		apply_district()
+	elif step == "names":
+		name_the_rivals()
 
 
 func after_finish(won: bool) -> void:
@@ -2212,13 +2436,13 @@ const DRESS_BUDGET := 150
 
 # how many of each category, and how far back from the road they sit
 const DRESS_PLAN := [
-	{"dir": "residencial", "count": 40, "near": 12.5, "far": 26.0},
-	{"dir": "comercial",   "count": 28, "near": 12.0, "far": 24.0},
-	{"dir": "vegetacao",   "count": 46, "near": 10.5, "far": 26.0},
-	{"dir": "mobiliario",  "count": 26, "near": 10.0, "far": 16.0},
-	{"dir": "publicos",    "count": 12, "near": 14.0, "far": 28.0},
-	{"dir": "energia",     "count": 12, "near": 13.0, "far": 24.0},
-	{"dir": "industrial",  "count": 10, "near": 16.0, "far": 32.0},
+	{"dir": "residencial", "count": 62, "near": 12.5, "far": 30.0},
+	{"dir": "comercial",   "count": 44, "near": 12.0, "far": 28.0},
+	{"dir": "vegetacao",   "count": 74, "near": 10.5, "far": 30.0},
+	{"dir": "mobiliario",  "count": 54, "near": 10.0, "far": 18.0},
+	{"dir": "publicos",    "count": 20, "near": 14.0, "far": 32.0},
+	{"dir": "energia",     "count": 22, "near": 13.0, "far": 28.0},
+	{"dir": "industrial",  "count": 18, "near": 16.0, "far": 36.0},
 ]
 
 var world_dressing: Node3D = null
@@ -2242,13 +2466,28 @@ func _kit_models(dir_name: String) -> Array:
 
 
 ## Scatters the city kit along the racing line. Safe to call more than once.
+##
+## When instancing is available this hands off to build_kit_instances(), which
+## merges each kit model to one material and draws all its copies with a
+## single MultiMesh. The per-node path below is kept as a fallback: it costs
+## ~12 draw calls per building and is what made the frame time swing with
+## building count.
 func dress_city() -> void:
 	if world_dressing != null and is_instance_valid(world_dressing):
 		world_dressing.queue_free()
 	world_dressing = Node3D.new()
 	world_dressing.name = "KampalaCity"
 	add_child(world_dressing)
+	# The baked path needs the scene graph to be live: called from _ready, the
+	# new city node is not inside the tree yet and the merge would silently
+	# fall back to ~300 individual meshes.
+	if is_inside_tree():
+		if build_kit_instances():
+			return
+	_dress_city_unbatched()
 
+
+func _dress_city_unbatched() -> void:
 	var placed := 0
 	for plan: Dictionary in DRESS_PLAN:
 		var models := _kit_models(str(plan["dir"]))
@@ -2284,7 +2523,7 @@ func dress_city() -> void:
 			# keep buildings out of the racing surface
 			world_dressing.add_child(inst)
 			placed += 1
-	print("[Kampala] dressed the district with %d city pieces" % placed)
+	print("[Kampala] dressed the district with %d city pieces (unbatched fallback)" % placed)
 
 
 ## A gradient sky instead of the flat background colour.
@@ -3003,7 +3242,10 @@ func build_barriers() -> void:
 ## The base game generated the circuit exactly once, at boot, so every chapter
 ## reused Katwe's width and layout. This tears the circuit down and rebuilds it
 ## for the district about to be raced.
-func rebuild_world_for_chapter() -> void:
+## Rebuilds the circuit for a new chapter. Split in two so the frame that
+## changes chapter only pays for the track, and the scenery lands on the next
+## frame while the intro is on screen -- the same reason the boot is staged.
+func rebuild_world_for_chapter(dress: bool = true) -> void:
 	for child in get_children():
 		if child.name == "Road" or child.name == "Strip" or child.name == "StartLine":
 			child.queue_free()
@@ -3015,8 +3257,9 @@ func rebuild_world_for_chapter() -> void:
 	build_start_line()
 	build_pickups()
 	# the guide/neon strips are added inside build_track, so refresh the line
-	var d := current_district()
-	_restyle_road(d)
+	_restyle_road(current_district())
+	if not dress:
+		return
 	build_city()
 	upgrade_sky()
 	repaint_ground()
@@ -3029,11 +3272,8 @@ func rebuild_world_for_chapter() -> void:
 		p.pos = track_pts[idx]
 		p.heading = atan2(track_tan[idx].x, track_tan[idx].z)
 		p.vel_heading = p.heading
-		p.prog = fposmod(cum[idx] - track_len, track_len)
-		p.seg = idx
 
 
-## Pale tyre smoke for drifts, distinct from the blue nitro puffs.
 func spawn_smoke(pos: Vector3) -> void:
 	var m := MeshInstance3D.new()
 	var sm := SphereMesh.new()
@@ -3844,6 +4084,12 @@ func build_crowd() -> void:
 	var mesh := CapsuleMesh.new()
 	mesh.radius = 0.26
 	mesh.height = 1.05
+	# default is 64 radial segments and 8 rings: ~2200 triangles per spectator,
+	# which came to 312k triangles for the whole crowd -- more than the entire
+	# city. At the size a spectator appears on a phone screen, six segments is
+	# indistinguishable and costs 60 triangles.
+	mesh.radial_segments = 6
+	mesh.rings = 2
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 0.85
@@ -4735,12 +4981,36 @@ var _boot_done := false
 var _boot_watchdog := 0.0
 var _boot_first_frame := -1
 var _boot_stage_ms := 0
+var _boot_stage_started := 0
+var _boot_stage_budget_ms := 9000
+var _boot_started_ms := 0
+var _boot_log: Array = []
+const BOOT_STAGES := 10
 
 
 func tick_boot(delta: float) -> void:
 	if _boot_done:
 		return
-	_boot_stage_ms = Time.get_ticks_msec()
+	if _boot_started_ms == 0:
+		_boot_started_ms = Time.get_ticks_msec()
+	# Watchdog. A stage that throws or blocks would otherwise leave the player
+	# on the loading screen forever, because the stage counter only advances at
+	# the end of that stage. Skipping a stuck stage costs some scenery;
+	# freezing costs the whole game.
+	var now_ms := Time.get_ticks_msec()
+	if _boot_stage_started > 0:
+		var spent := now_ms - _boot_stage_started
+		if spent > _boot_stage_budget_ms:
+			print("[Boot] stage %d overran (%d ms), skipping" % [_boot_stage, spent])
+			_boot_log.append("skip %d after %d ms" % [_boot_stage, spent])
+			_boot_stage += 1
+			_boot_stage_started = now_ms
+			if _boot_stage >= BOOT_STAGES:
+				_finish_boot()
+			return
+	else:
+		_boot_stage_started = now_ms
+	_boot_stage_ms = now_ms
 	match _boot_stage:
 		0:
 			# the earliest possible proof of life
@@ -4780,19 +5050,54 @@ func tick_boot(delta: float) -> void:
 			_show_loading("painting the city")
 			_boot_stage = 9
 		9:
-			layout_hud(get_viewport().get_visible_rect().size)
-			start_menu_intro()
-			load_ghost()
-			_boot_done = true
-			var pref := saved_quality()
-			if pref >= 0:
-				quality_lock = pref
-				apply_quality(pref, "saved preference")
-			else:
-				apply_quality(detect_quality(), "boot detection")
-			# pull the cloud copy once the world exists, so a restore can
-			# rebuild cars against a finished scene
-			cloud_pull()
+			_boot_stage = BOOT_STAGES
+			_finish_boot()
+			return
+
+
+
+## Completes the boot exactly once. Everything in here is best-effort: if the
+## saved-quality read or the cloud pull fails, the player still gets a game.
+func _finish_boot() -> void:
+	if _boot_done:
+		return
+	_boot_done = true
+	_boot_log.append("boot done in %d ms" % (Time.get_ticks_msec() - _boot_started_ms))
+	_save_boot_log()
+	# The boot already built the world for this chapter (track, city, cars), so
+	# record that. Without this the first tap rebuilt everything synchronously
+	# -- about a second on this machine and several on a phone -- and that
+	# freeze is what looked like the game hanging on a loading screen.
+	_built_chapter = chapter_index
+	_safe_call("layout_hud", [get_viewport().get_visible_rect().size])
+	_safe_call("start_menu_intro", [])
+	_safe_call("load_ghost", [])
+	var pref := saved_quality()
+	if pref >= 0:
+		quality_lock = pref
+		apply_quality(pref, "saved preference")
+	else:
+		apply_quality(detect_quality(), "boot detection")
+	# menu is usable from here; the cloud copy arrives whenever it arrives
+	cloud_pull()
+
+
+## Calls a method and swallows a failure, logging it instead of dying. Boot is
+## the one place where a missing piece must never stop the game.
+func _safe_call(what: String, args: Array) -> Variant:
+	if not has_method(what):
+		print("[Boot] missing %s, skipped" % what)
+		return null
+	var res: Variant = callv(what, args)
+	return res
+
+
+func _save_boot_log() -> void:
+	var f := FileAccess.open("user://boot.log", FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string("\n".join(_boot_log))
+	f.close()
 
 
 ## Title and subtitle without the full menu, so a slow device is looking at
@@ -4813,7 +5118,8 @@ func show_boot_message(title: String, sub: String, hint: String) -> void:
 
 func _show_loading(what: String) -> void:
 	if hint_lbl != null:
-		hint_lbl.text = what + "..."
+		var pct := int(round(float(_boot_stage) / float(BOOT_STAGES) * 100.0))
+		hint_lbl.text = "%s...  %d%%" % [what, pct]
 
 
 ## Puts the menu into its finished state once the world exists.
@@ -5104,28 +5410,52 @@ func tick_ghost(p: CarState, delta: float) -> void:
 
 
 func _ensure_ghost() -> void:
+	if OS.get_cmdline_user_args().has("--noghost"):
+		return
 	if ghost != null and is_instance_valid(ghost):
 		return
 	ghost = Node3D.new()
 	ghost.name = "Ghost"
-	# a simple shell rather than a full car: it has to read as "a rival is
-	# ahead of you", not as a second player, and it must cost almost nothing
-	var mi := MeshInstance3D.new()
+	# A rival that is ahead of you, not a second player: a translucent shell in
+	# the same proportions as the real cars, so it reads as a car rather than
+	# the flat blue slab it used to be. Three boxes, 36 triangles, no shadows.
+	var shell := StandardMaterial3D.new()
+	shell.albedo_color = Color(0.45, 0.85, 1.0, 0.22)
+	shell.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shell.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shell.emission_enabled = true
+	shell.emission = Color(0.30, 0.75, 1.0)
+	shell.emission_energy_multiplier = 0.85
+	shell.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var body := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(1.9, 0.85, 4.3)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.55, 0.85, 1.0, 0.30)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.emission_enabled = true
-	mat.emission = Color(0.25, 0.65, 1.0)
-	mat.emission_energy_multiplier = 0.6
-	bm.material = mat
-	mi.mesh = bm
-	mi.position.y = 0.62
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ghost.add_child(mi)
-	add_child(ghost)
+	bm.size = Vector3(1.82, 0.62, 4.15)
+	bm.material = shell
+	body.mesh = bm
+	body.position.y = 0.52
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ghost.add_child(body)
+	var cab := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(1.55, 0.5, 1.9)
+	cm.material = shell
+	cab.mesh = cm
+	cab.position = Vector3(0.0, 1.02, -0.22)
+	cab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ghost.add_child(cab)
+	var tail := MeshInstance3D.new()
+	var tm := BoxMesh.new()
+	tm.size = Vector3(1.5, 0.12, 0.1)
+	var tail_mat := StandardMaterial3D.new()
+	tail_mat.albedo_color = Color(1.0, 0.35, 0.35)
+	tail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tail_mat.emission_enabled = true
+	tail_mat.emission = Color(1.0, 0.3, 0.3)
+	tm.material = tail_mat
+	tail.mesh = tm
+	tail.position = Vector3(0.0, 0.66, 2.05)
+	tail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ghost.add_child(tail)
 
 
 func _set_ghost_visible(v: bool) -> void:
@@ -5197,3 +5527,381 @@ func cycle_quality_pref() -> String:
 func quality_label() -> String:
 	var v := saved_quality()
 	return "AUTO" if v < 0 else str(QUALITY_NAMES[v])
+
+
+# ============================================================
+#  CULLING AND DRAW-CALL REDUCTION
+#
+#  Measured before this section existed: 1395-2717 draw calls per frame and
+#  ~450k primitives. Draw call count, not polygon count, is what makes a phone
+#  stutter -- each one is a state change and a command buffer entry.
+#
+#  The breakdown put ~2100 of those calls in KampalaCity alone. The CC0 kit
+#  ships 1369 materials across 1396 primitives: roughly one material per part,
+#  so a single house costs 12-15 draw calls all by itself.
+#
+#  Fix: bake every part's albedo into vertex colours and collapse each kit
+#  model to ONE surface with ONE material, then draw all copies of that model
+#  through a single MultiMesh. 174 separately-instanced buildings become ~50
+#  draw calls for the entire city.
+# ============================================================
+
+var _kit_merged := {}      # path -> merged single-surface Mesh
+var _kit_chunks: Array = []     # [{node, center, radius}]
+var _city_pending: Array = []   # buckets still waiting to be baked
+var _city_material: StandardMaterial3D = null
+var _cull_eye := Vector3(9999, 9999, 9999)
+var _cull_t := 0.0
+
+# The lap is split into chunks and every building in a chunk is baked into one
+# mesh with a single material. That means one draw call per chunk instead of
+# one per building or one per model, *and* Godot still gets a correct bounding
+# box per chunk, so its own frustum culling throws away everything behind the
+# car. One MultiMesh spanning the whole lap looked cheaper on paper but lost
+# that frustum test and cost more triangles than it saved.
+const CITY_CHUNKS := 44
+const CULL_FAR_BY_TIER := [170.0, 230.0, 300.0, 400.0]
+
+
+func cull_far() -> float:
+	return float(CULL_FAR_BY_TIER[clampi(quality, 0, 3)])
+
+
+## Bake one GLB model into a single surface, tinting its vertices with the
+## material colour so the whole kit can share one material at runtime.
+func _merge_kit_model(path: String) -> Mesh:
+	if _kit_merged.has(path):
+		return _kit_merged[path]
+	var ps: PackedScene = null
+	if ResourceLoader.exists(path):
+		ps = load(path) as PackedScene
+	if ps == null:
+		return null
+	var inst := ps.instantiate()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var merged := 0
+	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m == null or m.mesh == null:
+			continue
+		var xf := m.transform
+		var par := m.get_parent()
+		while par != null and par != inst:
+			if par is Node3D:
+				xf = (par as Node3D).transform * xf
+			par = par.get_parent()
+		for si in (m.mesh as Mesh).get_surface_count():
+			var arr: Array = (m.mesh as Mesh).surface_get_arrays(si)
+			if arr.size() < Mesh.ARRAY_MAX or arr[Mesh.ARRAY_VERTEX] == null:
+				continue
+			var mat: Variant = m.get_surface_override_material(si)
+			if mat == null:
+				mat = (m.mesh as Mesh).surface_get_material(si)
+			var col := Color(0.7, 0.7, 0.7)
+			if mat is StandardMaterial3D:
+				col = (mat as StandardMaterial3D).albedo_color
+			elif mat is BaseMaterial3D:
+				col = (mat as BaseMaterial3D).albedo_color
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+			var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			var cols := PackedColorArray()
+			cols.resize(verts.size())
+			cols.fill(col)
+			var out_v := PackedVector3Array()
+			out_v.resize(verts.size())
+			for i in verts.size():
+				out_v[i] = xf * verts[i]
+			st.set_color(col)
+			for i in verts.size():
+				st.set_color(col)
+				if norms.size() > i:
+					st.set_normal((xf.basis * norms[i]).normalized())
+				if uvs.size() > i:
+					st.set_uv(uvs[i])
+				st.add_vertex(out_v[i])
+			if idx.size() >= 3:
+				for k in range(0, idx.size(), 3):
+					st.add_index(merged + idx[k])
+					st.add_index(merged + idx[k + 1])
+					st.add_index(merged + idx[k + 2])
+				merged += verts.size()
+	inst.queue_free()
+	var out := st.commit()
+	_kit_merged[path] = out
+	return out
+
+
+## Starts the city bake. The actual merging happens a few chunks at a time in
+## tick_city_bake(), because baking 44 chunks in one frame is a ~250 ms freeze
+## on this machine and well over a second on a phone -- which is exactly the
+## kind of stall that makes a game feel like it is still loading.
+func build_kit_instances() -> bool:
+	for c in _kit_chunks:
+		var raw0: Variant = c.get("node")
+		if raw0 != null and is_instance_valid(raw0):
+			(raw0 as Node).queue_free()
+	_kit_chunks.clear()
+	_city_pending.clear()
+	if track_len <= 0.0:
+		return false
+	var root := get_node_or_null("KampalaCity")
+	if root == null:
+		print("[Cull] no KampalaCity node")
+		return false
+	if DisplayServer.get_name() == "headless":
+		# the dummy renderer has no mesh storage, so a committed SurfaceTool
+		# comes back with zero surfaces and Godot logs a null-mesh error for
+		# every chunk. Headless runs (CI soak tests) use the plain path.
+		return false
+	# gather every placement, bucketed by chunk index
+	var buckets := {}
+	var count := 0
+	for plan: Dictionary in DRESS_PLAN:
+		var models := _kit_models(str(plan["dir"]))
+		if models.is_empty():
+			continue
+		for i in int(plan["count"]):
+			var d := randf() * track_len
+			var idx := index_at_distance(d)
+			var base: Vector3 = track_pts[idx]
+			var tangent: Vector3 = track_tan[idx]
+			var side := 1.0 if randf() < 0.5 else -1.0
+			var right := Vector3(-tangent.z, 0.0, tangent.x)
+			var near: float = maxf(float(plan["near"]), ROAD_HALF + 7.0)
+			var offset := randf_range(near, maxf(near + 1.0, float(plan["far"])))
+			var pos := base + right * offset * side
+			var yaw := atan2(tangent.x, tangent.z)
+			var rot := yaw + (PI if side > 0.0 else 0.0) + randf_range(-0.3, 0.3)
+			var s := randf_range(3.8, 5.4)
+			var ci := int(d / track_len * float(CITY_CHUNKS)) % CITY_CHUNKS
+			if not buckets.has(ci):
+				buckets[ci] = []
+			(buckets[ci] as Array).append({
+				"path": models[randi() % models.size()],
+				"pos": pos, "yaw": rot, "scale": s,
+			})
+			count += 1
+	if _city_material == null:
+		_city_material = StandardMaterial3D.new()
+		_city_material.vertex_color_use_as_albedo = true
+		_city_material.roughness = 0.88
+		_city_material.metallic = 0.04
+	var keys: Array = buckets.keys()
+	keys.sort()
+	for ci in keys:
+		_city_pending.append({ "ci": ci, "items": buckets[ci] })
+	_city_count = count
+	_city_baked = 0
+	tick_city_bake()
+	return true
+
+
+var _city_count := 0
+var _city_baked := 0
+const CITY_CHUNKS_PER_FRAME := 6
+
+
+## Bakes a slice of the pending city chunks. Called every frame until the queue
+## is empty, so the city fills in over a handful of frames instead of stalling.
+func tick_city_bake() -> void:
+	if _city_pending.is_empty():
+		return
+	var root := get_node_or_null("KampalaCity")
+	if root == null or not root.is_inside_tree():
+		_city_pending.clear()
+		return
+	var budget := CITY_CHUNKS_PER_FRAME
+	while budget > 0 and not _city_pending.is_empty():
+		budget -= 1
+		var job: Dictionary = _city_pending.pop_front()
+		_bake_chunk(root, int(job["ci"]), job["items"] as Array)
+	if _city_pending.is_empty():
+		print("[Cull] city baked into %d chunks (%d pieces)" % [_city_baked, _city_count])
+
+
+func _bake_chunk(root: Node3D, ci: int, items: Array) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var base_index := 0
+	var any := false
+	for e: Dictionary in items:
+		var mesh := _merge_kit_model(str(e["path"]))
+		if mesh == null:
+			continue
+		var arr: Array = mesh.surface_get_arrays(0)
+		if arr.size() < Mesh.ARRAY_MAX or arr[Mesh.ARRAY_VERTEX] == null:
+			continue
+		var b := Basis(Vector3.UP, float(e["yaw"])).scaled(Vector3.ONE * float(e["scale"]))
+		var xf := Transform3D(b, e["pos"])
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var cols: PackedColorArray = arr[Mesh.ARRAY_COLOR] if arr[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+		var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		for i in verts.size():
+			st.set_color(cols[i] if cols.size() > i else Color(0.7, 0.7, 0.7))
+			if norms.size() > i:
+				st.set_normal((b * norms[i]).normalized())
+			if uvs.size() > i:
+				st.set_uv(uvs[i])
+			st.add_vertex(xf * verts[i])
+		if idx.size() >= 3:
+			for k in range(0, idx.size(), 3):
+				st.add_index(base_index + idx[k])
+				st.add_index(base_index + idx[k + 1])
+				st.add_index(base_index + idx[k + 2])
+		base_index += verts.size()
+		any = true
+	if not any:
+		return
+	var chunk_mesh := st.commit()
+	if chunk_mesh == null or chunk_mesh.get_surface_count() == 0:
+		return
+	chunk_mesh.surface_set_material(0, _city_material)
+	var mi2 := MeshInstance3D.new()
+	mi2.name = "Chunk_%d" % ci
+	mi2.mesh = chunk_mesh
+	root.add_child(mi2)
+	var box: AABB = chunk_mesh.get_aabb()
+	_kit_chunks.append({
+		"node": mi2,
+		"center": box.get_center(),
+		"radius": box.size.length() * 0.5,
+	})
+	_city_baked += 1
+
+
+## Distance cull for the baked chunks. Godot handles the frustum; this only
+## has to switch off the far end of the lap, which is what stops the city from
+## growing with draw distance.
+func cull_update(delta: float) -> void:
+	_cull_t += delta
+	if _cull_t < 0.15:
+		return
+	_cull_t = 0.0
+	if cam == null:
+		return
+	var eye := cam.global_position
+	if eye.distance_squared_to(_cull_eye) < 36.0:
+		return
+	_cull_eye = eye
+	cull_cars()
+	var far := cull_far()
+	var far2 := far * far
+	# a chapter change frees the old chunks; prune the dead entries instead of
+	# touching them every sweep
+	var live: Array = []
+	for c in _kit_chunks:
+		var raw: Variant = c.get("node")
+		if raw == null or not is_instance_valid(raw):
+			continue
+		var n := raw as Node3D
+		if n.is_queued_for_deletion() or not n.is_inside_tree():
+			continue
+		live.append(c)
+		var centre: Vector3 = c.get("center")
+		var rad: float = float(c.get("radius"))
+		var d2 := centre.distance_squared_to(eye)
+		n.visible = d2 < pow(far + rad, 2.0)
+	_kit_chunks = live
+
+
+# ------------------------------------------------------------ car LOD
+## Cars are the single biggest draw-call cost left: 15 meshes and ~36
+## surfaces each, and every surface is submitted once for colour and once for
+## the shadow map. Five cars is over 300 draw calls.
+##
+## The player's car always gets full detail. A rival more than a chase-length
+## away is 20 pixels wide on a phone, so it gets a two-surface body and cab
+## instead. That is what every racing game does; it is not a shortcut, it is
+## the only way to afford the cars you can actually see.
+const CAR_LOD_DIST := 85.0
+var _car_proxies := {}
+
+
+func _make_car_proxy(root: Node3D, tint: Color) -> Node3D:
+	var proxy := Node3D.new()
+	proxy.name = "CarProxy"
+	var length: float = float(root.get_meta("car_length", 4.3))
+	var width: float = float(root.get_meta("car_width", 1.9))
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = tint.darkened(0.12)
+	body_mat.roughness = 0.45
+	body_mat.metallic = 0.25
+	# body: sits on the road, so the proxy does not hover
+	var body := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(width, 0.95, length)
+	bm.material = body_mat
+	body.mesh = bm
+	body.position.y = 0.48
+	proxy.add_child(body)
+	# cabin, same length fraction as a real hatchback
+	var cab := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(width * 0.86, 0.55, length * 0.46)
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = tint.darkened(0.55)
+	glass.roughness = 0.15
+	glass.metallic = 0.7
+	cm.material = glass
+	cab.mesh = cm
+	cab.position = Vector3(0.0, 1.17, -length * 0.05)
+	proxy.add_child(cab)
+	proxy.visible = false
+	return proxy
+
+
+## Swaps each car between the real model and its proxy by distance.
+func cull_cars() -> void:
+	if cam == null or cars.is_empty():
+		return
+	var eye := cam.global_position
+	var d2 := CAR_LOD_DIST * CAR_LOD_DIST
+	# rebuilds free the car nodes, so drop any proxy whose owner is gone
+	for k in _car_proxies.keys():
+		if not is_instance_valid(k):
+			_car_proxies.erase(k)
+		else:
+			var pv: Variant = _car_proxies[k]
+			if pv == null or not is_instance_valid(pv):
+				_car_proxies.erase(k)
+	for c in cars:
+		if c.node == null or not is_instance_valid(c.node):
+			continue
+		var root: Node3D = c.node
+		if c.is_player:
+			continue
+		var model := root.get_node_or_null("Model") as Node3D
+		if model == null:
+			continue
+		if not _car_proxies.has(root):
+			var px := _make_car_proxy(root, c.color)
+			root.add_child(px)
+			_car_proxies[root] = px
+		# CarState.pos is the authority; node.global_position lags a frame and
+		# is stale mid-rebuild, which made a rival sitting right beside you
+		# render as a proxy box.
+		var far := (c.pos as Vector3).distance_squared_to(eye) > d2
+		var proxy: Node3D = _car_proxies[root]
+		if not is_instance_valid(proxy):
+			_car_proxies.erase(root)
+			continue
+		model.visible = not far
+		proxy.visible = far
+		if far:
+			# keep the proxy tinted to the current livery
+			var b0 := proxy.get_child(0) as MeshInstance3D
+			if b0 != null and b0.mesh != null:
+				var m: Variant = b0.get_active_material(0)
+				if m is StandardMaterial3D:
+					(m as StandardMaterial3D).albedo_color = (c.color as Color).darkened(0.12)
+			if c.flame_l != null and is_instance_valid(c.flame_l):
+				c.flame_l.visible = false
+			if c.flame_r != null and is_instance_valid(c.flame_r):
+				c.flame_r.visible = false

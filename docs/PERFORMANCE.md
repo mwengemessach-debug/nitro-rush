@@ -91,3 +91,49 @@ finish rank).
 * A `user://perf_report.txt` is written at runtime with the real device's
   adapter, CPU count, tier and worst frame. That is the file to read if a
   specific phone misbehaves.
+
+## Culling and batching (this pass)
+
+Measured with `tools/bench.gd` (9 views around the lap, llvmpipe, tier MEDIUM).
+Frame time on a software renderer says nothing useful, so the numbers that
+matter are draw calls and triangles submitted.
+
+| Stage | Draw calls | Triangles |
+|---|---|---|
+| Baseline (one node per city piece) | 1858 | ~453,000 |
+| City baked into 44 chunks | 326 | ~255,000 |
+| Worst case (start straight) | 497 | ~417,000 |
+
+What changed:
+
+- **Car body bake.** Each GLB car was 15 meshes / 36 surfaces, submitted for
+  colour *and* again for the shadow map: ~175 draw calls for five cars. The
+  body is merged per material into one mesh instance (20 surfaces), with the
+  four animated wheels left as nodes. Cars are now ~32 draw calls.
+- **City chunks.** All 294 city pieces are baked into 44 chunk meshes, one
+  material each (vertex-coloured). One chunk is one draw call *and* one
+  bounding box, so Godot's frustum culling keeps working. An earlier attempt
+  used one MultiMesh spanning the whole lap: it had fewer draw calls but three
+  times the triangles, because merging removes the frustum test.
+- **Distance cull.** Chunks outside the tier budget
+  (`CULL_FAR_BY_TIER = [170, 230, 300, 400]` m) are switched off, swept at
+  6 Hz and only when the camera has actually moved.
+- **Car LOD.** Rivals further than 85 m render as a two-box proxy tinted to
+  their livery; the player's car is always full detail.
+- **Crowd.** 140 spectators were 64-segment capsules (~2200 triangles each,
+  312k total). At six segments they look identical and cost 60 triangles.
+
+## Boot and story flow
+
+The loading screen is a staged build: one slice per frame, with a progress
+percentage and a **watchdog**. If any stage overruns 9 s it is skipped and
+logged to `user://boot.log` -- a frozen loading screen is not an acceptable
+failure mode, and before this a single throwing stage stopped the game forever.
+
+The first tap on the menu no longer rebuilds the world. The boot already built
+that chapter, so the story appears immediately; the first-tap cost went from
+949 ms to ~0 ms. Later chapter changes are split across three frames
+(track, scenery, cars) instead of one ~950 ms stall.
+
+`tools/boot_test.tscn` gates all of this in CI: boot budget, menu state,
+first-tap budget, story visible, story leads into a race, no freeze during it.

@@ -27,6 +27,13 @@ func build_strip(off_a: float, off_b: float, y: float, mat: StandardMaterial3D, 
 #  Neon city (MultiMesh buildings)
 # ============================================================
 func build_city() -> void:
+	# The Kampala kit city (baked into chunks in p22) covers the whole lap with
+	# real buildings. This stand-in only exists for the case where the kit is
+	# missing, and leaving it enabled put ~190 loose boxes next to the road,
+	# which read as grey slabs on the tarmac.
+	var kit := get_node_or_null("KampalaCity")
+	if kit != null and kit.get_child_count() > 0:
+		return
 	var configs := [
 		{ "count": 90, "dmin": 14.0, "dmax": 40.0, "hmin": 8.0, "hmax": 30.0, "col": Color(0.09, 0.10, 0.18) },
 		{ "count": 60, "dmin": 40.0, "dmax": 80.0, "hmin": 10.0, "hmax": 45.0, "col": Color(0.12, 0.09, 0.19) },
@@ -53,4 +60,5 @@ func build_city() -> void:
 			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(w, h, dep)), Vector3(p.x, h * 0.5, p.z)))
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
+		mi.name = "NeonBoxes_%d" % mi.get_index()
 		add_child(mi)

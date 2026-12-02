@@ -13,6 +13,8 @@ func _process(delta: float) -> void:
 		return
 	tick_perf(delta)
 	tick_dialogue(delta)
+	tick_story_work()
+	tick_city_bake()
 	tick_story_audio(delta)
 	tick_money(delta)
 	hud_check_resize()
@@ -24,6 +26,7 @@ func _process(delta: float) -> void:
 		painter.queue_redraw()
 		return
 	menu_t += delta
+	cull_update(delta)
 	if state == GState.MENU or state == GState.GARAGE:
 		orbit_camera_menu(delta)
 	elif state == GState.COUNTDOWN:

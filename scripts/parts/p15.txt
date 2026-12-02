@@ -110,6 +110,8 @@ func make_hero_car(slot: int) -> Node3D:
 	root.add_child(model)
 	_apply_livery(model, entry["color"])
 	_hide_baked_shadow(model)
+	_hide_car_interior(model)
+	_bake_car_body(model)
 	var meta: Dictionary = car_meta.get(model_name + ".glb", {})
 	var size: Dictionary = meta.get("size", {})
 	root.set_meta("car_name", entry["name"])
@@ -140,6 +142,8 @@ func make_fleet_car(grid_index: int, fallback_color: Color) -> Node3D:
 	var tint: Color = entry.get("color", fallback_color)
 	_apply_livery(model, tint)
 	_hide_baked_shadow(model)
+	_hide_car_interior(model)
+	_bake_car_body(model)
 
 	# Metadata for HUD / handling: real dimensions from the GLB
 	var meta: Dictionary = car_meta.get(model_name + ".glb", {})
@@ -213,6 +217,168 @@ func _apply_livery(model: Node3D, tint: Color) -> void:
 				std.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 				std.metallic = maxf(std.metallic, 0.12)
 				std.roughness = clampf(std.roughness, 0.25, 0.85)
+
+
+# Interior parts that a chase camera can never see. Each one is a draw call
+## per car per pass, and cars are the largest single draw-call cost in the
+## scene once the city is instanced.
+const INTERIOR_MATS := ["banco", "forro", "caixa", "sombra"]
+
+
+# --- Body bake -------------------------------------------------------------
+# A GLB car arrives as 15 meshes with ~36 surfaces: one draw call per surface,
+# for colour and again for the shadow map. The wheels are animated, so they
+# stay as nodes; everything else on the body never moves relative to the car,
+# so it can be merged into one mesh with one material and still look identical.
+const BAKE_SKIP := ["roda_de", "roda_dd", "roda_te", "roda_td"]
+
+
+func _bake_car_body(model: Node3D) -> void:
+	if model.has_meta("body_baked"):
+		return
+	if DisplayServer.get_name() == "headless":
+		# the dummy renderer gives back zero-surface meshes from SurfaceTool,
+		# so there is nothing to bake in a headless run (CI soak tests)
+		return
+	# Group by material, not into one blob: paint, glass, chrome, lights and
+	# rubber all have different metallic/roughness/emission, and collapsing
+	# them into a single vertex-coloured surface turns the hero car into a
+	# flat toy. Merging per material keeps the look and still removes the
+	# duplicate draw calls, because a 15-mesh model usually only uses 6-8
+	# materials across 36 surfaces.
+	var groups := {}   # material key -> {mat, verts, norms, uvs, cols, idx}
+	var sources: Array = []
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m == null or m.mesh == null:
+			continue
+		# parts hidden earlier (interior, baked shadow) must stay hidden: this
+		# merge would otherwise put them straight back on the car
+		if not m.visible:
+			continue
+		var skip := false
+		var probe: Node = m
+		while probe != null and probe != model:
+			var nm := probe.name.to_lower()
+			for k: String in BAKE_SKIP:
+				if nm.contains(k):
+					skip = true
+					break
+			if skip:
+				break
+			probe = probe.get_parent()
+		if skip:
+			continue
+		# compose local transforms up to the model: works even when the car has
+		# not been added to the scene yet, which is when it is built
+		var xf := m.transform
+		var par2: Node = m.get_parent()
+		while par2 != null and par2 != model:
+			if par2 is Node3D:
+				xf = (par2 as Node3D).transform * xf
+			par2 = par2.get_parent()
+		var any := false
+		for si in (m.mesh as Mesh).get_surface_count():
+			var arr: Array = (m.mesh as Mesh).surface_get_arrays(si)
+			if arr.size() < Mesh.ARRAY_MAX or arr[Mesh.ARRAY_VERTEX] == null:
+				continue
+			var mat: Variant = m.get_surface_override_material(si)
+			if mat == null:
+				mat = (m.mesh as Mesh).surface_get_material(si)
+			var key := "none"
+			if mat is Material:
+				key = str((mat as Material).resource_name) + "|" + str((mat as Material).get_instance_id())
+				if (mat as Material).resource_name.strip_edges() == "":
+					# unnamed materials are compared by their albedo instead
+					var c := Color(0.5, 0.5, 0.5)
+					if mat is BaseMaterial3D:
+						c = (mat as BaseMaterial3D).albedo_color
+					key = "col%.3f_%.3f_%.3f" % [c.r, c.g, c.b]
+			if not groups.has(key):
+				groups[key] = { "mat": mat, "st": SurfaceTool.new() }
+				(groups[key]["st"] as SurfaceTool).begin(Mesh.PRIMITIVE_TRIANGLES)
+				(groups[key]["st"] as SurfaceTool).set_smooth_group(-1)
+				groups[key]["verts"] = 0
+			var g: Dictionary = groups[key]
+			var st: SurfaceTool = g["st"]
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+			var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			var base: int = int(g["verts"])
+			for i in verts.size():
+				if norms.size() > i:
+					st.set_normal((xf.basis * norms[i]).normalized())
+				if uvs.size() > i:
+					st.set_uv(uvs[i])
+				st.add_vertex(xf * verts[i])
+			if idx.size() >= 3:
+				for k2 in range(0, idx.size(), 3):
+					st.add_index(base + idx[k2])
+					st.add_index(base + idx[k2 + 1])
+					st.add_index(base + idx[k2 + 2])
+			g["verts"] = base + verts.size()
+			any = true
+		if any:
+			sources.append(m)
+	if groups.is_empty():
+		return
+	var merged := 0
+	var last: MeshInstance3D = null
+	for key: String in groups:
+		var g: Dictionary = groups[key]
+		var mesh: ArrayMesh = (g["st"] as SurfaceTool).commit()
+		if mesh == null or mesh.get_surface_count() == 0:
+			continue
+		var mat: Variant = g["mat"]
+		if mat is Material:
+			mesh.surface_set_material(0, mat as Material)
+		# every group becomes one surface of a single MeshInstance3D, so the
+		# car is one node with 6-8 surfaces instead of 15 meshes with 36
+		if last == null:
+			var bmi := MeshInstance3D.new()
+			bmi.name = "BodyBaked"
+			bmi.mesh = ArrayMesh.new()
+			model.add_child(bmi)
+			last = bmi
+		(last.mesh as ArrayMesh).add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh.surface_get_arrays(0))
+		(last.mesh as ArrayMesh).surface_set_material(merged, mesh.surface_get_material(0))
+		merged += 1
+	for m in sources:
+		(m as Node3D).visible = false
+	model.set_meta("body_baked", true)
+
+
+func _hide_car_interior(model: Node3D) -> void:
+	var hidden := 0
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m == null:
+			continue
+		var src: Variant = m.mesh
+		if src == null or not (src is Mesh):
+			continue
+		var all_interior := true
+		var has_any := false
+		for si in (src as Mesh).get_surface_count():
+			var mat: Variant = m.get_surface_override_material(si)
+			if mat == null:
+				mat = (src as Mesh).surface_get_material(si)
+			if mat is StandardMaterial3D:
+				has_any = true
+				var rn := (mat as StandardMaterial3D).resource_name.to_lower()
+				var is_int := false
+				for k: String in INTERIOR_MATS:
+					if rn.contains(k):
+						is_int = true
+						break
+				if not is_int:
+					all_interior = false
+		if has_any and all_interior:
+			m.visible = false
+			hidden += 1
+	if hidden > 0:
+		print("[Cull] hid %d interior meshes" % hidden)
 
 
 func _hide_baked_shadow(model: Node3D) -> void:

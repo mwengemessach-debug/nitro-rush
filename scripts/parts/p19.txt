@@ -664,7 +664,10 @@ func build_barriers() -> void:
 ## The base game generated the circuit exactly once, at boot, so every chapter
 ## reused Katwe's width and layout. This tears the circuit down and rebuilds it
 ## for the district about to be raced.
-func rebuild_world_for_chapter() -> void:
+## Rebuilds the circuit for a new chapter. Split in two so the frame that
+## changes chapter only pays for the track, and the scenery lands on the next
+## frame while the intro is on screen -- the same reason the boot is staged.
+func rebuild_world_for_chapter(dress: bool = true) -> void:
 	for child in get_children():
 		if child.name == "Road" or child.name == "Strip" or child.name == "StartLine":
 			child.queue_free()
@@ -676,8 +679,9 @@ func rebuild_world_for_chapter() -> void:
 	build_start_line()
 	build_pickups()
 	# the guide/neon strips are added inside build_track, so refresh the line
-	var d := current_district()
-	_restyle_road(d)
+	_restyle_road(current_district())
+	if not dress:
+		return
 	build_city()
 	upgrade_sky()
 	repaint_ground()
@@ -690,11 +694,8 @@ func rebuild_world_for_chapter() -> void:
 		p.pos = track_pts[idx]
 		p.heading = atan2(track_tan[idx].x, track_tan[idx].z)
 		p.vel_heading = p.heading
-		p.prog = fposmod(cum[idx] - track_len, track_len)
-		p.seg = idx
 
 
-## Pale tyre smoke for drifts, distinct from the blue nitro puffs.
 func spawn_smoke(pos: Vector3) -> void:
 	var m := MeshInstance3D.new()
 	var sm := SphereMesh.new()
