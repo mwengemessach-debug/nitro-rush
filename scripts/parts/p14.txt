@@ -207,9 +207,13 @@ func update_visuals(c: CarState) -> void:
 			var side := Vector3(cos(c.heading), 0.0, -sin(c.heading)) * 0.85
 			spawn_smoke(c.pos + back + side)
 			spawn_smoke(c.pos + back - side)
-	for ch in c.node.get_children():
-		if ch is MeshInstance3D and ch.has_meta("front"):
-			ch.rotation.y = lerpf(ch.rotation.y, steer_vis * 0.45, 0.3)
+	# The front wheels were found by walking the node's children (and calling
+	# has_meta on each) every frame, even though they never change. The car
+	# builder now records them once.
+	var fw: Variant = c.node.get_meta("front_wheels", [])
+	for w in fw:
+		if w is Node3D and is_instance_valid(w):
+			(w as Node3D).rotation.y = lerpf((w as Node3D).rotation.y, steer_vis * 0.45, 0.3)
 	# body roll, dive, squat and the skid ribbons (part p22)
 	presence_visuals(c, maxf(get_process_delta_time(), 0.0001))
 

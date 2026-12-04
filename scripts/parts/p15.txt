@@ -117,7 +117,9 @@ func make_hero_car(slot: int) -> Node3D:
 	root.set_meta("car_name", entry["name"])
 	root.set_meta("car_length", float(size.get("l", 4.8)))
 	root.set_meta("car_width", float(size.get("w", 2.4)))
-	root.set_meta("wheels", _wheel_map(model))
+	var wmap := _wheel_map(model)
+	root.set_meta("wheels", wmap)
+	root.set_meta("front_wheels", [wmap.get("fl"), wmap.get("fr")])
 	root.set_meta("wheel_radius", _wheel_radius(model))
 	_add_flames(root)
 	return root
@@ -151,7 +153,9 @@ func make_fleet_car(grid_index: int, fallback_color: Color) -> Node3D:
 	root.set_meta("car_name", entry["name"])
 	root.set_meta("car_length", float(size.get("l", 4.3)))
 	root.set_meta("car_width", float(size.get("w", 1.9)))
-	root.set_meta("wheels", _wheel_map(model))
+	var wmap := _wheel_map(model)
+	root.set_meta("wheels", wmap)
+	root.set_meta("front_wheels", [wmap.get("fl"), wmap.get("fr")])
 	root.set_meta("wheel_radius", _wheel_radius(model))
 
 	# Nitro flames, repositioned for a real car body

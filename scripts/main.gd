@@ -1251,9 +1251,13 @@ func update_visuals(c: CarState) -> void:
 			var side := Vector3(cos(c.heading), 0.0, -sin(c.heading)) * 0.85
 			spawn_smoke(c.pos + back + side)
 			spawn_smoke(c.pos + back - side)
-	for ch in c.node.get_children():
-		if ch is MeshInstance3D and ch.has_meta("front"):
-			ch.rotation.y = lerpf(ch.rotation.y, steer_vis * 0.45, 0.3)
+	# The front wheels were found by walking the node's children (and calling
+	# has_meta on each) every frame, even though they never change. The car
+	# builder now records them once.
+	var fw: Variant = c.node.get_meta("front_wheels", [])
+	for w in fw:
+		if w is Node3D and is_instance_valid(w):
+			(w as Node3D).rotation.y = lerpf((w as Node3D).rotation.y, steer_vis * 0.45, 0.3)
 	# body roll, dive, squat and the skid ribbons (part p22)
 	presence_visuals(c, maxf(get_process_delta_time(), 0.0001))
 
@@ -1443,7 +1447,9 @@ func make_hero_car(slot: int) -> Node3D:
 	root.set_meta("car_name", entry["name"])
 	root.set_meta("car_length", float(size.get("l", 4.8)))
 	root.set_meta("car_width", float(size.get("w", 2.4)))
-	root.set_meta("wheels", _wheel_map(model))
+	var wmap := _wheel_map(model)
+	root.set_meta("wheels", wmap)
+	root.set_meta("front_wheels", [wmap.get("fl"), wmap.get("fr")])
 	root.set_meta("wheel_radius", _wheel_radius(model))
 	_add_flames(root)
 	return root
@@ -1477,7 +1483,9 @@ func make_fleet_car(grid_index: int, fallback_color: Color) -> Node3D:
 	root.set_meta("car_name", entry["name"])
 	root.set_meta("car_length", float(size.get("l", 4.3)))
 	root.set_meta("car_width", float(size.get("w", 1.9)))
-	root.set_meta("wheels", _wheel_map(model))
+	var wmap := _wheel_map(model)
+	root.set_meta("wheels", wmap)
+	root.set_meta("front_wheels", [wmap.get("fl"), wmap.get("fr")])
 	root.set_meta("wheel_radius", _wheel_radius(model))
 
 	# Nitro flames, repositioned for a real car body
@@ -4131,15 +4139,40 @@ func build_crowd() -> void:
 func update_crowd(_delta: float) -> void:
 	if _crowd_mm == null or not is_instance_valid(_crowd_mm):
 		return
+	var mm := _crowd_mm.multimesh
+	if mm == null:
+		return
+	var visible_n: int = mini(mm.visible_instance_count, _crowd_data.size())
+	if visible_n <= 0:
+		return
+	if cam != null:
+		# distance cap: a spectator further than this is under two pixels tall
+		# and its bob cannot be seen at all
+		var eye := cam.global_position
+		var cap := 0
+		var d2 := 3600.0
+		for i in visible_n:
+			var e0: Dictionary = _crowd_data[i]
+			if (e0["pos"] as Vector3).distance_squared_to(eye) < d2:
+				cap += 1
+		visible_n = cap
+	# 140 spectators x 60 fps of transform writes is 8400 writes a second for a
+	# 5 cm bob on figures that are a few pixels tall. The bob is a sine, so
+	# evaluating it at 30 Hz and skipping the rest is invisible in motion and
+	# halves the cost again.
+	_crowd_t += get_process_delta_time()
+	if _crowd_t < 0.033:
+		return
+	_crowd_t = 0.0
 	var t := menu_t
-	for i in _crowd_data.size():
+	for i in visible_n:
 		var e: Dictionary = _crowd_data[i]
 		var s: float = e["scale"]
 		var bob := sin(t * 3.4 + float(e["phase"])) * 0.055
 		var xf := Transform3D(
 			Basis().scaled(Vector3(s, s * (1.0 + bob * 0.5), s)),
 			e["pos"] + Vector3(0, bob, 0))
-		_crowd_mm.multimesh.set_instance_transform(i, xf)
+		mm.set_instance_transform(i, xf)
 
 
 # ------------------------------------------------------------ skid marks
@@ -5211,6 +5244,16 @@ func apply_quality(tier: int, reason: String = "") -> void:
 		if c is DirectionalLight3D:
 			var sun := c as DirectionalLight3D
 			sun.shadow_enabled = quality >= Q.MEDIUM
+			# A car's own contact shadow is the difference between "a model
+			# pasted on the road" and "a car driving". Only the player gets a
+			# real shadow: rivals stay on their cheap baked blob, because five
+			# shadow-casting cars is the most expensive thing in the frame.
+			if player != null and player.node != null and is_instance_valid(player.node):
+				for gi in player.node.find_children("*", "GeometryInstance3D", true, false):
+					if gi is MeshInstance3D:
+						(gi as MeshInstance3D).cast_shadow = \
+							GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality >= Q.MEDIUM \
+							else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			if int(Q_SHADOW[quality]) > 0:
 				ProjectSettings.set_setting("rendering/lights_and_shadows/directional_shadow/size",
 					int(Q_SHADOW[quality]))
@@ -5550,6 +5593,7 @@ var _kit_merged := {}      # path -> merged single-surface Mesh
 var _kit_chunks: Array = []     # [{node, center, radius}]
 var _city_pending: Array = []   # buckets still waiting to be baked
 var _city_material: StandardMaterial3D = null
+var _crowd_t := 0.0
 var _cull_eye := Vector3(9999, 9999, 9999)
 var _cull_t := 0.0
 
