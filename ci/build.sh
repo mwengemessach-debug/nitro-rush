@@ -122,6 +122,26 @@ echo "=== [6b/7] Web export (same source, wasm) ==="
 mkdir -p builds/web
 set +e
 ./Godot_v4.3-stable_linux.x86_64 --headless --export-release "Web" builds/web/index.html 2>&1 | tail -5
+
+# x86_64 build used only by the emulator test. It is not published: it exists
+# so the real APK can be run on a real Android emulator, which is the only way
+# to prove the thing renders without a physical phone.
+./Godot_v4.3-stable_linux.x86_64 --headless --export-debug "Android Emulator" builds/NitroRush-emu.apk 2>&1 | tail -3
+if [ -f builds/NitroRush-emu.apk ]; then
+  echo "emulator APK built: $(stat -c%s builds/NitroRush-emu.apk) bytes"
+  # prove the x86_64 libraries are really inside it
+  python3 - <<'PY'
+import zipfile
+z = zipfile.ZipFile("builds/NitroRush-emu.apk")
+libs = sorted({n for n in z.namelist() if n.endswith(".so")})
+for n in libs:
+    print("  lib:", n)
+print("EMU_ABI_OK" if any("x86_64" in n for n in libs) else "EMU_ABI_MISSING")
+PY
+else
+  echo "!!! emulator APK was not produced"
+  exit 1
+fi
 WEB_RC=${PIPESTATUS[0]}
 set -e
 if [ -f builds/web/index.html ] && [ -f builds/web/index.pck ]; then
