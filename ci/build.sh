@@ -236,7 +236,8 @@ if [ "${EMU_TEST:-1}" = "1" ]; then
 
   echo "--- booting emulator"
   nohup emulator -avd nitrorush -no-window -no-audio -no-snapshot -no-boot-anim \
-    -gpu swiftshader_indirect -camera-back none -camera-front none \
+    -feature AllowHostDriverOpenGL -gpu swiftshader_indirect \
+    -camera-back none -camera-front none \
     -netdelay none -netspeed full > emulator.log 2>&1 &
   adb start-server
   BOOTED=0

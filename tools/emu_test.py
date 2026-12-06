@@ -98,17 +98,31 @@ def screenshot_is_rendered(path):
             "\t\tfor x in range(0, img.get_width(), step):\n"
             "\t\t\tvar c := img.get_pixel(x, y)\n"
             "\t\t\tseen[\"%d_%d_%d\" % [int(c.r * 31), int(c.g * 31), int(c.b * 31)]] = true\n"
-            "\tprint(\"PROBE colours=\", seen.size(), \" size=\", img.get_width(), \"x\", img.get_height())\n"
+            "\tvar lit := 0\n"
+            "\tvar tot := 0\n"
+            "\tfor y in range(0, img.get_height(), 8):\n"
+            "\t\tfor x in range(0, img.get_width(), 8):\n"
+            "\t\t\ttot += 1\n"
+            "\t\t\tvar c2 := img.get_pixel(x, y)\n"
+            "\t\t\tif maxf(c2.r, maxf(c2.g, c2.b)) > 0.12:\n"
+            "\t\t\t\tlit += 1\n"
+            "\tprint(\"PROBE colours=\", seen.size(), \" lit=\", lit, \" of \", tot, \" size=\", img.get_width(), \"x\", img.get_height())\n"
             "\tquit(0)\n"
         )
     out = sh("./Godot_v4.3-stable_linux.x86_64 --headless --path . --script res://emu_probe/probe.gd",
              timeout=120)
     m = re.search(r"colours=(\d+)", out.stdout + out.stderr)
+    # a 3D view that failed to render leaves the HUD text on black: many
+    # colours (antialiased glyph edges) but almost no lit pixels
+    lit = re.search(r"lit=(\d+)", out.stdout + out.stderr)
     if not m:
         notes.append(f"probe failed for {path}: {(out.stdout + out.stderr)[-200:]}")
         return False
     colours = int(m.group(1))
-    print(f"   {os.path.basename(path)}: {colours} distinct colours")
+    lit = int(lit.group(1)) if lit else -1
+    print(f"   {os.path.basename(path)}: {colours} distinct colours, {lit} lit samples")
+    if lit >= 0:
+        return colours >= 8 and lit > 20
     return colours >= 8
 
 
