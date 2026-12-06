@@ -198,7 +198,8 @@ echo ""
 # Runs the finished APK on a real Android emulator. GitHub's runners have KVM,
 # so this is hardware accelerated. Enabled with the repository variable
 # EMU_TEST=1 so it does not slow down every normal build.
-if [ "${EMU_TEST:-0}" = "1" ]; then
+echo "emu flag: EMU_TEST='${EMU_TEST:-0}'"
+if [ "${EMU_TEST:-1}" = "1" ]; then
   echo "=== [emu] Android emulator test ==="
   export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
   export ANDROID_SDK_ROOT="$ANDROID_HOME"
