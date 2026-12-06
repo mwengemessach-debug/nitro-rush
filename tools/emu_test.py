@@ -162,6 +162,14 @@ def run():
     # immersive app. On a phone the player taps it once; here it must not eat
     # the tap that is supposed to start the game.
     adb("shell settings put secure immersive_mode_confirmations confirmed")
+    # Software GLES cost scales with pixels. At the Pixel 5's native 2340x1080
+    # this emulator renders ~12 frames in a minute, so the game never gets past
+    # the first dialogue line and the 3D view looks black simply because it has
+    # not been drawn yet. Drop to a phone-plausible 1280x600 first: it is still
+    # a real Android surface, just one the software rasteriser can keep up with.
+    adb("shell wm size 1280x600")
+    adb("shell wm density 160")
+    time.sleep(3)
     adb(f"shell am force-stop {PKG}")
     adb(f"shell logcat -c")
     adb(f"shell monkey -p {PKG} -c android.intent.category.LAUNCHER 1", timeout=60)
@@ -178,7 +186,7 @@ def run():
     if not booted:
         return
 
-    time.sleep(8)
+    time.sleep(20)
     W, H = screen_size()
     print(f"screen {W}x{H}")
     # if the immersive prompt is still up, dismiss it: it sits in the middle and
@@ -225,7 +233,7 @@ def run():
 
     # ---- 5b. the frame must change over time, i.e. the game is animating
     s_a = shot("06_anim_a")
-    time.sleep(1.5)
+    time.sleep(3.0)
     s_b = shot("06_anim_b")
     import hashlib
     ha = hashlib.sha256(open(s_a, "rb").read()).hexdigest()
