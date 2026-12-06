@@ -11,6 +11,7 @@ Exit code 0 only if every check passes.
 """
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -33,18 +34,24 @@ def adb(cmd, timeout=120):
     return sh(f"adb {cmd}", timeout=timeout)
 
 
-def screen_size():
-    """Actual device display size.
+def png_size(path):
+    """Width and height straight out of the PNG header.
 
-    `wm size` prints the physical size and then an "Override size" when one is
-    set; the last match is the one that is really in use.
+    This is the only reliable source: `wm size` reports the display in its
+    natural orientation, but the game runs in landscape, so taps computed from
+    it landed off-screen and did nothing.
     """
-    p = adb("shell wm size")
-    found = re.findall(r"(\d+)x(\d+)", p.stdout)
-    if not found:
+    try:
+        d = open(path, "rb").read(24)
+        w, h = struct.unpack(">II", d[16:24])
+        return int(w), int(h)
+    except Exception:
         return 1080, 1920
-    w, h = found[-1]
-    return int(w), int(h)
+
+
+def screen_size():
+    tmp = shot("00_size")
+    return png_size(tmp)
 
 
 def tap(x, y):
@@ -137,6 +144,10 @@ def run():
         return
 
     # ---- 2. launch and wait for the first rendered frame
+    # Android shows a one-time "Viewing full screen - Got it" dialog over any
+    # immersive app. On a phone the player taps it once; here it must not eat
+    # the tap that is supposed to start the game.
+    adb("shell settings put secure immersive_mode_confirmations confirmed")
     adb(f"shell am force-stop {PKG}")
     adb(f"shell logcat -c")
     adb(f"shell monkey -p {PKG} -c android.intent.category.LAUNCHER 1", timeout=60)
@@ -156,6 +167,11 @@ def run():
     time.sleep(8)
     W, H = screen_size()
     print(f"screen {W}x{H}")
+    # if the immersive prompt is still up, dismiss it: it sits in the middle and
+    # its "Got it" button is right of centre
+    for _ in range(2):
+        tap(int(W * 0.65), int(H * 0.52))
+        time.sleep(1.0)
 
     # ---- 3. the app must be the thing on screen, not a crash dialog
     focus = adb("shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").stdout
@@ -174,16 +190,17 @@ def run():
     # ---- 4. tap through the menu and the story
     taps = 0
     for i in range(9):
-        tap(W // 2, int(H * 0.62))
+        tap(W // 2, int(H * 0.55))
         taps += 1
-        time.sleep(1.1)
+        time.sleep(1.2)
     shot("03_story")
-    for i in range(10):
-        tap(W // 2, int(H * 0.62))
+    for i in range(12):
+        tap(W // 2, int(H * 0.55))
         taps += 1
-        time.sleep(0.9)
+        time.sleep(1.0)
     s4 = shot("04_race")
     print(f"  race screenshot: {s4}")
+    print(f"  {taps} taps sent at {W}x{H}")
     check(screenshot_is_rendered(s4), "the race renders real pixels", s4)
 
     # ---- 5. hold "accelerate": touch the right hand side of the screen
