@@ -193,4 +193,59 @@ if [ -f builds/nitrorush-web.zip ]; then
 fi
 
 echo ""
+
+# ---------------------------------------------------------------- emulator test
+# Runs the finished APK on a real Android emulator. GitHub's runners have KVM,
+# so this is hardware accelerated. Enabled with the repository variable
+# EMU_TEST=1 so it does not slow down every normal build.
+if [ "${EMU_TEST:-0}" = "1" ]; then
+  echo "=== [emu] Android emulator test ==="
+  export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+  export ANDROID_SDK_ROOT="$ANDROID_HOME"
+  export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+  ls -l /dev/kvm || { echo "no KVM on this runner"; exit 1; }
+
+  echo "--- installing system image"
+  yes | sdkmanager --licenses > /dev/null 2>&1 || true
+  sdkmanager "platform-tools" "emulator" "system-images;android-33;google_apis;x86_64" > /dev/null 2>&1 || true
+
+  echo "--- creating AVD"
+  echo "no" | avdmanager create avd -n nitrorush -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force > /dev/null 2>&1 || true
+
+  echo "--- booting emulator"
+  nohup emulator -avd nitrorush -no-window -no-audio -no-snapshot -no-boot-anim \
+    -gpu swiftshader_indirect -camera-back none -camera-front none \
+    -netdelay none -netspeed full > emulator.log 2>&1 &
+  adb start-server
+  BOOTED=0
+  for i in $(seq 1 60); do
+    sleep 10
+    if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+      BOOTED=1; echo "emulator booted after $((i*10))s"; break
+    fi
+  done
+  if [ "$BOOTED" != "1" ]; then echo "!!! emulator did not boot"; tail -30 emulator.log; exit 1; fi
+
+  python3 tools/emu_test.py
+  EMU_RC=$?
+  cp -f emu_shots/*.png docs/ 2>/dev/null || true
+  if [ "$EMU_RC" != "0" ]; then
+    echo "!!! EMULATOR TEST FAILED"
+    tail -20 emulator.log
+    exit 1
+  fi
+  echo "emulator test passed; screenshots in emu_shots/"
+  ls -l emu_shots/ || true
+  # publish the screenshots into the repo so they can be inspected
+  git config user.name "Nitro Rush CI"
+  git config user.email "ci@nitrorush.local"
+  mkdir -p docs/emulator
+  cp -f emu_shots/*.png docs/emulator/ 2>/dev/null || true
+  adb logcat -d > docs/emulator/logcat.txt 2>/dev/null || true
+  adb shell dumpsys gfxinfo com.ashnaai.nitrorush > docs/emulator/gfxinfo.txt 2>/dev/null || true
+  git add docs/emulator 2>/dev/null || true
+  git commit -m "Emulator run: screenshots and device log [skip ci]" 2>/dev/null || true
+  git push 2>/dev/null || true
+fi
+
 echo "DONE - NitroRush.apk published to GitHub Releases."
