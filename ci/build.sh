@@ -214,8 +214,18 @@ if [ "${EMU_TEST:-1}" = "1" ]; then
   ls "$ANDROID_HOME/system-images/android-33/google_apis/x86_64/" | head -5 || echo "!!! system image missing"
 
   echo "--- creating AVD"
+  # avdmanager in this image writes the AVD under ~/.config/.android/avd, while
+  # the emulator only looks in ~/.android/avd. Pin both to the same place.
+  export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+  export ANDROID_SDK_HOME="$HOME"
+  mkdir -p "$ANDROID_AVD_HOME"
   echo "no" | avdmanager create avd -n nitrorush -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force 2>&1 | tail -3
-  avdmanager list avd 2>&1 | head -8
+  # if it still wrote elsewhere, move it where the emulator will find it
+  if [ ! -f "$ANDROID_AVD_HOME/nitrorush.ini" ] && [ -f "$HOME/.config/.android/avd/nitrorush.ini" ]; then
+    cp -a "$HOME/.config/.android/avd/." "$ANDROID_AVD_HOME/"
+  fi
+  ls -l "$ANDROID_AVD_HOME" | head -5
+  emulator -list-avds
 
   echo "--- booting emulator"
   nohup emulator -avd nitrorush -no-window -no-audio -no-snapshot -no-boot-anim \
