@@ -204,7 +204,14 @@ if [ "${EMU_TEST:-1}" = "1" ]; then
   export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
   export ANDROID_SDK_ROOT="$ANDROID_HOME"
   export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+  # /dev/kvm exists on these runners but is owned root:kvm with group write
+  # only, so the unprivileged runner user cannot open it until it is added to
+  # the kvm group (or the node is made world-writable).
   ls -l /dev/kvm || { echo "no KVM on this runner"; exit 1; }
+  sudo chmod 666 /dev/kvm 2>/dev/null || true
+  id
+  ls -l /dev/kvm
+  emulator -accel-check 2>&1 | head -3 || true
 
   echo "--- installing system image"
   yes | sdkmanager --licenses > /dev/null 2>&1 || true
