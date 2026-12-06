@@ -208,10 +208,14 @@ if [ "${EMU_TEST:-1}" = "1" ]; then
 
   echo "--- installing system image"
   yes | sdkmanager --licenses > /dev/null 2>&1 || true
-  sdkmanager "platform-tools" "emulator" "system-images;android-33;google_apis;x86_64" > /dev/null 2>&1 || true
+  # this download is ~1.5 GB: show the output, because a silent failure here is
+  # what produced "Unknown AVD name" last time
+  sdkmanager "platform-tools" "emulator" "system-images;android-33;google_apis;x86_64" 2>&1 | tail -5
+  ls "$ANDROID_HOME/system-images/android-33/google_apis/x86_64/" | head -5 || echo "!!! system image missing"
 
   echo "--- creating AVD"
-  echo "no" | avdmanager create avd -n nitrorush -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force > /dev/null 2>&1 || true
+  echo "no" | avdmanager create avd -n nitrorush -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force 2>&1 | tail -3
+  avdmanager list avd 2>&1 | head -8
 
   echo "--- booting emulator"
   nohup emulator -avd nitrorush -no-window -no-audio -no-snapshot -no-boot-anim \
