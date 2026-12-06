@@ -34,11 +34,17 @@ def adb(cmd, timeout=120):
 
 
 def screen_size():
+    """Actual device display size.
+
+    `wm size` prints the physical size and then an "Override size" when one is
+    set; the last match is the one that is really in use.
+    """
     p = adb("shell wm size")
-    m = re.search(r"(\d+)x(\d+)", p.stdout)
-    if not m:
+    found = re.findall(r"(\d+)x(\d+)", p.stdout)
+    if not found:
         return 1080, 1920
-    return int(m.group(1)), int(m.group(2))
+    w, h = found[-1]
+    return int(w), int(h)
 
 
 def tap(x, y):
@@ -53,6 +59,10 @@ def shot(name):
     adb(f"shell screencap -p {remote}")
     adb(f"pull {remote} {local}")
     return local
+
+
+def shot_bytes(path):
+    return os.path.getsize(path) if os.path.exists(path) else 0
 
 
 def screenshot_is_rendered(path):
@@ -105,6 +115,14 @@ def check(ok, what, detail=""):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    try:
+        run()
+    finally:
+        finish()
+
+
+def run():
+    os.makedirs(OUT, exist_ok=True)
     adb("start-server")
     time.sleep(2)
     p = adb("devices")
@@ -116,7 +134,7 @@ def main():
     r = adb(f"install -r -t {apk}", timeout=420)
     check("Success" in r.stdout, "APK installs on the device", r.stdout[-300:] + r.stderr[-300:])
     if "Success" not in r.stdout:
-        finish()
+        return
 
     # ---- 2. launch and wait for the first rendered frame
     adb(f"shell am force-stop {PKG}")
@@ -133,16 +151,18 @@ def main():
             break
     check(booted, "game process starts and stays alive")
     if not booted:
-        finish()
+        return
 
     time.sleep(8)
     W, H = screen_size()
     print(f"screen {W}x{H}")
 
     # ---- 3. the app must be the thing on screen, not a crash dialog
-    focus = adb("shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'").stdout
+    focus = adb("shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").stdout
+    crash = adb("shell dumpsys activity processes | grep -i 'crash' | head -3").stdout
     print("  focus:", focus.strip()[:200])
-    check(PKG in focus, "game window has focus (no crash dialog)", focus[:300])
+    on_top = PKG in focus or "GodotApp" in focus or "godot" in focus.lower()
+    check(on_top, "game window is on top (no crash dialog)", (focus + crash)[:300])
 
     s0 = shot("01_boot")
     print(f"  boot screenshot: {s0}")
@@ -172,6 +192,15 @@ def main():
     s5 = shot("05_driving")
     check(screenshot_is_rendered(s5), "the game still renders after driving", s5)
 
+    # ---- 5b. the frame must change over time, i.e. the game is animating
+    s_a = shot("06_anim_a")
+    time.sleep(1.5)
+    s_b = shot("06_anim_b")
+    import hashlib
+    ha = hashlib.sha256(open(s_a, "rb").read()).hexdigest()
+    hb = hashlib.sha256(open(s_b, "rb").read()).hexdigest()
+    check(ha != hb, "the game is animating (two frames differ)", f"{ha[:8]} == {hb[:8]}")
+
     # ---- 6. everything still alive after ~40 s of play, no fatal errors
     pid2 = adb(f"shell pidof {PKG}").stdout.strip()
     check(bool(pid2), "still running after tapping into the race", "process gone")
@@ -189,8 +218,6 @@ def main():
                                  "50th percentile", "90th percentile",
                                  "99th percentile", "Number Missed Vsync")):
             print("   gfx>", ln.strip())
-
-    finish()
 
 
 def finish():

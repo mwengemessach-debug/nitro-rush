@@ -248,12 +248,23 @@ if [ "${EMU_TEST:-1}" = "1" ]; then
   done
   if [ "$BOOTED" != "1" ]; then echo "!!! emulator did not boot"; tail -30 emulator.log; exit 1; fi
 
-  python3 tools/emu_test.py
+  set +e
+  timeout 600 python3 tools/emu_test.py
   EMU_RC=$?
-  cp -f emu_shots/*.png docs/ 2>/dev/null || true
+  set -e
+  mkdir -p docs/emulator
+  cp -f emu_shots/*.png docs/emulator/ 2>/dev/null || true
   if [ "$EMU_RC" != "0" ]; then
-    echo "!!! EMULATOR TEST FAILED"
+    echo "!!! EMULATOR TEST FAILED (rc=$EMU_RC)"
     tail -20 emulator.log
+    # keep whatever was captured: the screenshots are the evidence either way
+    adb logcat -d > docs/emulator/logcat.txt 2>/dev/null || true
+    git config user.name "Nitro Rush CI"
+    git config user.email "ci@nitrorush.local"
+    git add docs/emulator 2>/dev/null || true
+    git commit -m "Emulator run (failed): screenshots and log [skip ci]" 2>/dev/null || true
+    git pull --rebase 2>/dev/null || true
+    git push 2>/dev/null || true
     exit 1
   fi
   echo "emulator test passed; screenshots in emu_shots/"
@@ -267,6 +278,7 @@ if [ "${EMU_TEST:-1}" = "1" ]; then
   adb shell dumpsys gfxinfo com.ashnaai.nitrorush > docs/emulator/gfxinfo.txt 2>/dev/null || true
   git add docs/emulator 2>/dev/null || true
   git commit -m "Emulator run: screenshots and device log [skip ci]" 2>/dev/null || true
+  git pull --rebase 2>/dev/null || true
   git push 2>/dev/null || true
 fi
 
