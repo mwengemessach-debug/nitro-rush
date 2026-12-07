@@ -9,7 +9,7 @@ config/name="Nitro Rush"
 config/description="Arcade nitro racing game inspired by Asphalt Nitro — drift to fill nitro, boost past rivals."
 run/main_scene="res://scenes/main.tscn"
 config/icon="res://icon.svg"
-config/features=PackedStringArray("4.3")
+config/features=PackedStringArray("4.7", "GL Compatibility")
 boot_splash/show_image=false
 boot_splash/bg_color=Color(0.02, 0.02, 0.05, 1)
 

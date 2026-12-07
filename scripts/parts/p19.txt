@@ -56,11 +56,23 @@ func load_career() -> void:
 				var up: Variant = career.get("upgrades", {})
 				if not (up is Dictionary):
 					career["upgrades"] = {"engine": 0, "tyres": 0, "nitro": 0, "weight": 0}
+				# JSON has one number type, so every saved count comes back as a
+				# float. Godot 4.7 stopped silently coercing those where an int
+				# is expected, and a "3.0" chapter compares wrong against ints.
+				for key: String in ["chapter", "takedowns", "drift_total"]:
+					if career.has(key):
+						career[key] = int(career[key])
+				if career.get("upgrades", {}) is Dictionary:
+					var upg: Dictionary = career["upgrades"]
+					for uk: String in upg.keys():
+						upg[uk] = int(upg[uk])
 	chapter_index = clampi(int(career.get("chapter", 0)), 0, STORY["chapters"].size() - 1)
 
 
 func save_career() -> void:
 	career["chapter"] = chapter_index
+	career["takedowns"] = int(career.get("takedowns", 0))
+	career["drift_total"] = int(career.get("drift_total", 0))
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(career))

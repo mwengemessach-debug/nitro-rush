@@ -12,25 +12,28 @@ echo "=== [1/7] Android SDK packages ==="
 yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
 "$SDKMGR" "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null
 
-echo "=== [2/7] Godot 4.3 editor ==="
-wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
-unzip -o -q Godot_v4.3-stable_linux.x86_64.zip
-chmod +x Godot_v4.3-stable_linux.x86_64
+GODOT_VER=4.7.2
+echo "=== [2/7] Godot $GODOT_VER editor ==="
+wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VER}-stable/Godot_v${GODOT_VER}-stable_linux.x86_64.zip"
+unzip -o -q "Godot_v${GODOT_VER}-stable_linux.x86_64.zip"
+chmod +x "Godot_v${GODOT_VER}-stable_linux.x86_64"
+ln -sf "Godot_v${GODOT_VER}-stable_linux.x86_64" godot
+./godot --version
 
 echo "=== [3/7] Export templates ==="
-wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
-unzip -o -q Godot_v4.3-stable_export_templates.tpz -d /tmp/templates
-cp /tmp/templates/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VER}-stable/Godot_v${GODOT_VER}-stable_export_templates.tpz"
+mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VER}.stable"
+unzip -o -q "Godot_v${GODOT_VER}-stable_export_templates.tpz" -d /tmp/templates
+cp /tmp/templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VER}.stable/"
 # Godot looks for templates under VERSION_FULL_CONFIG, which on official builds
-# can be "4.3.stable" or "4.3.stable.official" depending on how it was compiled.
+# can be "4.7.stable" or "4.7.stable.official" depending on how it was compiled.
 # Install both so the export can never miss them.
 TPLDIR="$HOME/.local/share/godot/export_templates"
-mkdir -p "$TPLDIR/4.3.stable.official"
-cp -f "$TPLDIR/4.3.stable/"* "$TPLDIR/4.3.stable.official/" 2>/dev/null || true
+mkdir -p "$TPLDIR/${GODOT_VER}.stable.official"
+cp -f "$TPLDIR/${GODOT_VER}.stable/"* "$TPLDIR/${GODOT_VER}.stable.official/" 2>/dev/null || true
 echo "installed templates:"
 ls "$TPLDIR"
-for d in 4.3.stable 4.3.stable.official; do
+for d in ${GODOT_VER}.stable ${GODOT_VER}.stable.official; do
   echo "  $d/android_debug.apk: $([ -f "$TPLDIR/$d/android_debug.apk" ] && echo yes || echo NO)"
 done
 
@@ -58,7 +61,7 @@ mkdir -p "$HOME/.config/godot"
   echo 'export/android/keystore/debug_password = "android"'
   echo 'export/android/shutdown_adb_on_exit = true'
 } > "$HOME/.config/godot/editor_settings-4.tres"
-cp "$HOME/.config/godot/editor_settings-4.tres" "$HOME/.config/godot/editor_settings-4.3.tres"
+cp "$HOME/.config/godot/editor_settings-4.tres" "$HOME/.config/godot/editor_settings-4.7.tres"
 
 echo "=== [6/7] Assemble game, import, test, export APK ==="
 cat scripts/parts/p*.txt > scripts/main.gd
@@ -68,7 +71,7 @@ echo "main.gd assembled: $(wc -l < scripts/main.gd) lines"
 # untested binary reaching the release page is how the blank-screen build
 # shipped in the first place.
 set +e
-./Godot_v4.3-stable_linux.x86_64 --headless --path . tools/android_test.tscn 2>&1 | tail -25
+./godot --headless --path . tools/android_test.tscn 2>&1 | tail -25
 TEST_RC=${PIPESTATUS[0]}
 set -e
 if [ "$TEST_RC" != "0" ]; then
@@ -81,7 +84,7 @@ echo "soak test passed"
 # has, because it looks like the app is dead. Nothing ships unless boot, the
 # first tap and the story-to-race handoff all pass their budgets.
 set +e
-./Godot_v4.3-stable_linux.x86_64 --headless --path . tools/boot_test.tscn 2>&1 | tail -12
+./godot --headless --path . tools/boot_test.tscn 2>&1 | tail -12
 BOOT_RC=${PIPESTATUS[0]}
 set -e
 if [ "$BOOT_RC" != "0" ]; then
@@ -89,12 +92,12 @@ if [ "$BOOT_RC" != "0" ]; then
   exit 1
 fi
 echo "boot test passed"
-./Godot_v4.3-stable_linux.x86_64 --headless --import . > import.log 2>&1 || true
-./Godot_v4.3-stable_linux.x86_64 --headless --import . >> import.log 2>&1 || true
+./godot --headless --import . > import.log 2>&1 || true
+./godot --headless --import . >> import.log 2>&1 || true
 mkdir -p builds
 # Export (verbose so any preset/sdk complaint is actually printed)
 set +e
-./Godot_v4.3-stable_linux.x86_64 --headless --verbose --export-debug "Android" builds/NitroRush.apk 2>&1 | tee export.log
+./godot --headless --verbose --export-debug "Android" builds/NitroRush.apk 2>&1 | tee export.log
 EXPORT_RC=${PIPESTATUS[0]}
 set -e
 if [ ! -f builds/NitroRush.apk ]; then
@@ -105,7 +108,7 @@ if [ ! -f builds/NitroRush.apk ]; then
   ls -d "$HOME/.local/share/godot/export_templates"/* 2>/dev/null || echo "no export templates dir!"
   ls -la "$HOME/.local/share/godot/export_templates"/*/ 2>/dev/null | head -20 || true
   grep -E "android_sdk_path|java_sdk_path|debug_keystore|adb|jarsigner" \
-    "$HOME/.config/godot/editor_settings-4.3.tres" 2>/dev/null || echo "no editor settings!"
+    "$HOME/.config/godot/editor_settings-4.7.tres" 2>/dev/null || echo "no editor settings!"
   echo "--- export_presets.cfg ---"
   cat export_presets.cfg
   exit 1
@@ -113,15 +116,15 @@ fi
 # Split builds: the universal APK carries both CPU architectures and is ~67 MB,
 # which is a lot of data on a Ugandan mobile plan. Each split is roughly half.
 set +e
-./Godot_v4.3-stable_linux.x86_64 --headless --export-debug "Android arm64" builds/NitroRush-arm64.apk 2>&1 | tail -3
-./Godot_v4.3-stable_linux.x86_64 --headless --export-debug "Android armv7" builds/NitroRush-armv7.apk 2>&1 | tail -3
+./godot --headless --export-debug "Android arm64" builds/NitroRush-arm64.apk 2>&1 | tail -3
+./godot --headless --export-debug "Android armv7" builds/NitroRush-armv7.apk 2>&1 | tail -3
 set -e
 ls -la builds/
 
 echo "=== [6b/7] Web export (same source, wasm) ==="
 mkdir -p builds/web
 set +e
-./Godot_v4.3-stable_linux.x86_64 --headless --export-release "Web" builds/web/index.html 2>&1 | tail -5
+./godot --headless --export-release "Web" builds/web/index.html 2>&1 | tail -5
 WEB_RC=${PIPESTATUS[0]}
 set -e
 if [ -f builds/web/index.html ] && [ -f builds/web/index.pck ]; then
