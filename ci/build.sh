@@ -92,6 +92,19 @@ if [ "$BOOT_RC" != "0" ]; then
   exit 1
 fi
 echo "boot test passed"
+
+# Interface gate. The boot watchdog must never be able to leave the player
+# without a HUD: on the Android emulator a slow boot skipped the stage that
+# builds it and the game came up with no interface at all.
+set +e
+./godot --headless --path . tools/watchdog_test.tscn 2>&1 | tail -12
+WD_RC=${PIPESTATUS[0]}
+set -e
+if [ "$WD_RC" != "0" ]; then
+  echo "!!! WATCHDOG TEST FAILED (rc=$WD_RC) - a slow boot can lose the interface"
+  exit 1
+fi
+echo "watchdog test passed"
 ./godot --headless --import . > import.log 2>&1 || true
 ./godot --headless --import . >> import.log 2>&1 || true
 mkdir -p builds

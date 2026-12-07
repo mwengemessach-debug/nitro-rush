@@ -5043,18 +5043,26 @@ func tick_boot(delta: float) -> void:
 	# the end of that stage. Skipping a stuck stage costs some scenery;
 	# freezing costs the whole game.
 	var now_ms := Time.get_ticks_msec()
-	if _boot_stage_started > 0:
-		var spent := now_ms - _boot_stage_started
-		if spent > _boot_stage_budget_ms:
-			print("[Boot] stage %d overran (%d ms), skipping" % [_boot_stage, spent])
-			_boot_log.append("skip %d after %d ms" % [_boot_stage, spent])
-			_boot_stage += 1
-			_boot_stage_started = now_ms
-			if _boot_stage >= BOOT_STAGES:
-				_finish_boot()
-			return
-	else:
+	if _boot_stage_started == 0:
 		_boot_stage_started = now_ms
+	# This measures ONE stage, not the boot: the clock is restarted at the end
+	# of every stage body and after every skip. It used to be set once and
+	# never advanced, so once total boot passed 9 s the comparison stayed true
+	# forever and the remaining stages were skipped one per frame in a burst --
+	# including the stage that creates the HUD, the menu and every label. On a
+	# slow phone that produced a game with no interface at all, silently, on
+	# every launch.
+	var spent := now_ms - _boot_stage_started
+	if spent > _boot_stage_budget_ms:
+		print("[Boot] stage %d stalled (%d ms), skipping" % [_boot_stage, spent])
+		_boot_log.append("skip %d after %d ms" % [_boot_stage, spent])
+		_boot_stage += 1
+		# A skipped stage may cost scenery. It may never cost the interface.
+		_ensure_core_ui()
+		_boot_stage_started = now_ms
+		if _boot_stage >= BOOT_STAGES:
+			_finish_boot()
+		return
 	_boot_stage_ms = now_ms
 	match _boot_stage:
 		0:
@@ -5062,43 +5070,72 @@ func tick_boot(delta: float) -> void:
 			hud_check_resize()
 			show_boot_message("NITRO RUSH", "K A M P A L A", "loading...")
 			_boot_stage = 1
+			_boot_stage_started = Time.get_ticks_msec()
 		1:
 			build_world()
 			build_track()
 			_boot_stage = 2
+			_boot_stage_started = Time.get_ticks_msec()
 		2:
 			apply_road_texture()
 			build_pickups()
 			_show_loading("building the road")
 			_boot_stage = 3
+			_boot_stage_started = Time.get_ticks_msec()
 		3:
 			build_city()
 			build_start_line()
 			_boot_stage = 4
+			_boot_stage_started = Time.get_ticks_msec()
 		4:
 			load_fleet()
 			_boot_stage = 5
+			_boot_stage_started = Time.get_ticks_msec()
 		5:
 			build_cars()
 			_show_loading("bringing out the cars")
 			_boot_stage = 6
+			_boot_stage_started = Time.get_ticks_msec()
 		6:
-			build_audio()
+			# Interface first: audio synthesis is the slowest thing in the
+			# boot on a weak CPU, and it used to run before the HUD, so a
+			# slow device could stall the stage before the interface existed.
 			build_hud()
+			build_audio()
 			build_story_audio()
 			_boot_stage = 7
+			_boot_stage_started = Time.get_ticks_msec()
 		7:
 			apply_district()
 			_boot_stage = 8
+			_boot_stage_started = Time.get_ticks_msec()
 		8:
 			build_presence()
 			_show_loading("painting the city")
 			_boot_stage = 9
+			_boot_stage_started = Time.get_ticks_msec()
 		9:
 			_boot_stage = BOOT_STAGES
+			_boot_stage_started = 0
 			_finish_boot()
 			return
 
+
+
+## The interface is not scenery. Whatever the watchdog decides about the rest
+## of the build, the player must reach the menu with a HUD, a frame painter
+## and labels, because every frame writes into those labels and every tap
+## needs a way out. Called on the skip path and from _finish_boot.
+func _ensure_core_ui() -> void:
+	if painter == null or not is_instance_valid(painter):
+		build_hud()
+		_boot_log.append("core ui rebuilt after a skipped stage")
+	if speed_lbl == null or not is_instance_valid(speed_lbl):
+		build_hud()
+	if music_player == null or not is_instance_valid(music_player):
+		build_story_audio()
+	if audio_engine == null or not is_instance_valid(audio_engine):
+		build_audio()
 
 
 ## Completes the boot exactly once. Everything in here is best-effort: if the
