@@ -129,9 +129,24 @@ fi
 # Split builds: the universal APK carries both CPU architectures and is ~67 MB,
 # which is a lot of data on a Ugandan mobile plan. Each split is roughly half.
 set +e
-./godot --headless --export-debug "Android arm64" builds/NitroRush-arm64.apk 2>&1 | tail -3
-./godot --headless --export-debug "Android armv7" builds/NitroRush-armv7.apk 2>&1 | tail -3
+./godot --headless --export-debug "Android arm64" builds/NitroRush-arm64.apk > arm64.log 2>&1
+A64_RC=$?
+./godot --headless --export-debug "Android armv7" builds/NitroRush-armv7.apk > armv7.log 2>&1
+A32_RC=$?
 set -e
+tail -4 arm64.log; tail -4 armv7.log
+# A split that silently produced nothing is how the 32-bit build went missing
+# from a release while the run stayed green. armv7 is the cheap low-end phone
+# this game targets, so its absence is a failure, not a warning.
+for f in NitroRush-arm64.apk NitroRush-armv7.apk; do
+  if [ ! -s "builds/$f" ]; then
+    echo "!!! $f was not produced"
+    echo "--- arm64 log:"; tail -30 arm64.log
+    echo "--- armv7 log:"; tail -30 armv7.log
+    exit 1
+  fi
+done
+echo "arm64 rc=$A64_RC armv7 rc=$A32_RC, both APKs present"
 ls -la builds/
 
 echo "=== [6b/7] Web export (same source, wasm) ==="
