@@ -63,6 +63,18 @@ def shot(name):
     os.makedirs(OUT, exist_ok=True)
     remote = f"/sdcard/{name}.png"
     local = os.path.join(OUT, f"{name}.png")
+    # exec-out streams the PNG straight from the device; the shell+pull route
+    # can hand back a stale or partially written file on some images.
+    try:
+        r = subprocess.run(["adb", "exec-out", "screencap", "-p"],
+                           capture_output=True, timeout=120)
+        if r.returncode == 0 and len(r.stdout) > 1000:
+            with open(local, "wb") as f:
+                f.write(r.stdout)
+            if screenshot_is_rendered(local):
+                return local
+    except Exception:
+        pass
     adb(f"shell screencap -p {remote}")
     adb(f"pull {remote} {local}")
     return local
@@ -109,7 +121,13 @@ def screenshot_is_rendered(path):
             "\tprint(\"PROBE colours=\", seen.size(), \" lit=\", lit, \" of \", tot, \" size=\", img.get_width(), \"x\", img.get_height())\n"
             "\tquit(0)\n"
         )
-    out = sh("./Godot_v4.3-stable_linux.x86_64 --headless --path . --script res://emu_probe/probe.gd",
+    godot = os.environ.get("GODOT_BIN", "./godot")
+    if not os.path.exists(godot):
+        ok = [c for c in ("/tmp/tools/Godot_v4.7.2-stable_linux.x86_64",
+                          "./Godot_v4.7.2-stable_linux.x86_64")
+              if os.path.exists(c)]
+        godot = ok[0] if ok else godot
+    out = sh(f"{godot} --headless --path . --script res://emu_probe/probe.gd",
              timeout=120)
     m = re.search(r"colours=(\d+)", out.stdout + out.stderr)
     # a 3D view that failed to render leaves the HUD text on black: many

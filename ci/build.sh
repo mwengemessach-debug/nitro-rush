@@ -238,8 +238,16 @@ if [ "${EMU_TEST:-1}" = "1" ]; then
   emulator -list-avds
 
   echo "--- booting emulator"
+  # GPU backend matters: swiftshader_indirect renders a black screen for this
+  # game (its GLES3 surface creation fails), even though the process runs fine.
+  # ANGLE on top of Mesa/llvmpipe has complete GLES3 and does render. Host
+  # GL first (the runner has Mesa), then ANGLE, then plain swiftshader.
+  export LIBGL_ALWAYS_SOFTWARE=1
+  export GALLIUM_DRIVER=llvmpipe
+  EMU_GPU="${EMU_GPU:-host}"
+  echo "--- emulator GPU backend: $EMU_GPU"
   nohup emulator -avd nitrorush -no-window -no-audio -no-snapshot -no-boot-anim \
-    -feature AllowHostDriverOpenGL -gpu swiftshader_indirect \
+    -gpu "$EMU_GPU" -feature AllowHostDriverOpenGL -feature -Vulkan \
     -camera-back none -camera-front none \
     -netdelay none -netspeed full > emulator.log 2>&1 &
   adb start-server
