@@ -125,6 +125,26 @@ echo "=== [6b/7] Web export (same source, wasm) ==="
 mkdir -p builds/web
 set +e
 ./godot --headless --export-release "Web" builds/web/index.html 2>&1 | tail -5
+
+# x86_64 build used only by the emulator test. It is not published: it exists
+# so the real APK can be run on a real Android emulator, which is the only way
+# to prove the thing renders without a physical phone.
+./godot --headless --export-debug "Android Emulator" builds/NitroRush-emu.apk 2>&1 | tail -3
+if [ -f builds/NitroRush-emu.apk ]; then
+  echo "emulator APK built: $(stat -c%s builds/NitroRush-emu.apk) bytes"
+  # prove the x86_64 libraries are really inside it
+  python3 - <<'PY'
+import zipfile
+z = zipfile.ZipFile("builds/NitroRush-emu.apk")
+libs = sorted({n for n in z.namelist() if n.endswith(".so")})
+for n in libs:
+    print("  lib:", n)
+print("EMU_ABI_OK" if any("x86_64" in n for n in libs) else "EMU_ABI_MISSING")
+PY
+else
+  echo "!!! emulator APK was not produced"
+  exit 1
+fi
 WEB_RC=${PIPESTATUS[0]}
 set -e
 if [ -f builds/web/index.html ] && [ -f builds/web/index.pck ]; then
@@ -176,4 +196,94 @@ if [ -f builds/nitrorush-web.zip ]; then
 fi
 
 echo ""
+
+# ---------------------------------------------------------------- emulator test
+# Runs the finished APK on a real Android emulator. GitHub's runners have KVM,
+# so this is hardware accelerated. Enabled with the repository variable
+# EMU_TEST=1 so it does not slow down every normal build.
+echo "emu flag: EMU_TEST='${EMU_TEST:-0}'"
+if [ "${EMU_TEST:-1}" = "1" ]; then
+  echo "=== [emu] Android emulator test ==="
+  export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+  export ANDROID_SDK_ROOT="$ANDROID_HOME"
+  export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+  # /dev/kvm exists on these runners but is owned root:kvm with group write
+  # only, so the unprivileged runner user cannot open it until it is added to
+  # the kvm group (or the node is made world-writable).
+  ls -l /dev/kvm || { echo "no KVM on this runner"; exit 1; }
+  sudo chmod 666 /dev/kvm 2>/dev/null || true
+  id
+  ls -l /dev/kvm
+  emulator -accel-check 2>&1 | head -3 || true
+
+  echo "--- installing system image"
+  yes | sdkmanager --licenses > /dev/null 2>&1 || true
+  # this download is ~1.5 GB: show the output, because a silent failure here is
+  # what produced "Unknown AVD name" last time
+  sdkmanager "platform-tools" "emulator" "system-images;android-33;google_apis;x86_64" 2>&1 | tail -5
+  ls "$ANDROID_HOME/system-images/android-33/google_apis/x86_64/" | head -5 || echo "!!! system image missing"
+
+  echo "--- creating AVD"
+  # avdmanager in this image writes the AVD under ~/.config/.android/avd, while
+  # the emulator only looks in ~/.android/avd. Pin both to the same place.
+  export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+  export ANDROID_SDK_HOME="$HOME"
+  mkdir -p "$ANDROID_AVD_HOME"
+  echo "no" | avdmanager create avd -n nitrorush -k "system-images;android-33;google_apis;x86_64" -d pixel_5 --force 2>&1 | tail -3
+  # if it still wrote elsewhere, move it where the emulator will find it
+  if [ ! -f "$ANDROID_AVD_HOME/nitrorush.ini" ] && [ -f "$HOME/.config/.android/avd/nitrorush.ini" ]; then
+    cp -a "$HOME/.config/.android/avd/." "$ANDROID_AVD_HOME/"
+  fi
+  ls -l "$ANDROID_AVD_HOME" | head -5
+  emulator -list-avds
+
+  echo "--- booting emulator"
+  nohup emulator -avd nitrorush -no-window -no-audio -no-snapshot -no-boot-anim \
+    -feature AllowHostDriverOpenGL -gpu swiftshader_indirect \
+    -camera-back none -camera-front none \
+    -netdelay none -netspeed full > emulator.log 2>&1 &
+  adb start-server
+  BOOTED=0
+  for i in $(seq 1 60); do
+    sleep 10
+    if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+      BOOTED=1; echo "emulator booted after $((i*10))s"; break
+    fi
+  done
+  if [ "$BOOTED" != "1" ]; then echo "!!! emulator did not boot"; tail -30 emulator.log; exit 1; fi
+
+  set +e
+  timeout 600 python3 tools/emu_test.py
+  EMU_RC=$?
+  set -e
+  mkdir -p docs/emulator
+  cp -f emu_shots/*.png docs/emulator/ 2>/dev/null || true
+  if [ "$EMU_RC" != "0" ]; then
+    echo "!!! EMULATOR TEST FAILED (rc=$EMU_RC)"
+    tail -20 emulator.log
+    # keep whatever was captured: the screenshots are the evidence either way
+    adb logcat -d > docs/emulator/logcat.txt 2>/dev/null || true
+    git config user.name "Nitro Rush CI"
+    git config user.email "ci@nitrorush.local"
+    git add docs/emulator 2>/dev/null || true
+    git commit -m "Emulator run (failed): screenshots and log [skip ci]" 2>/dev/null || true
+    git pull --rebase 2>/dev/null || true
+    git push 2>/dev/null || true
+    exit 1
+  fi
+  echo "emulator test passed; screenshots in emu_shots/"
+  ls -l emu_shots/ || true
+  # publish the screenshots into the repo so they can be inspected
+  git config user.name "Nitro Rush CI"
+  git config user.email "ci@nitrorush.local"
+  mkdir -p docs/emulator
+  cp -f emu_shots/*.png docs/emulator/ 2>/dev/null || true
+  adb logcat -d > docs/emulator/logcat.txt 2>/dev/null || true
+  adb shell dumpsys gfxinfo com.ashnaai.nitrorush > docs/emulator/gfxinfo.txt 2>/dev/null || true
+  git add docs/emulator 2>/dev/null || true
+  git commit -m "Emulator run: screenshots and device log [skip ci]" 2>/dev/null || true
+  git pull --rebase 2>/dev/null || true
+  git push 2>/dev/null || true
+fi
+
 echo "DONE - NitroRush.apk published to GitHub Releases."
