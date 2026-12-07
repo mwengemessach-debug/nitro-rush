@@ -170,6 +170,26 @@ What changed:
 - **Crowd.** 140 spectators were 64-segment capsules (~2200 triangles each,
   312k total). At six segments they look identical and cost 60 triangles.
 
+## The story gate is gone
+
+The career intro/outro dialogue used to sit between the menu and the track, and
+it only advanced on **an explicit tap**: the first press completed the
+typewriter, the second moved to the next line. Nothing auto-advanced and there
+was no timeout, while the chapter's world was being rebuilt behind the box. On
+a phone that is indistinguishable from the loading bug: the screen sits on a
+finished-looking line and the game never starts unless the player happens to
+keep tapping.
+
+It is removed. One tap on the menu goes straight to the countdown; finishing a
+race pays the prize and opens the garage with no outro to click through. The
+`STORY` table is still the chapter table (districts, rival names, intros as
+unused data) so careers and save files are unchanged. If a chapter's world does
+not exist yet, the loading line shows while it stages a step per frame.
+
+`tools/boot_test.tscn` now asserts the opposite of what it used to: no dialogue
+box appears, the first tap reaches the countdown, and no chapter-load step runs
+longer than 900 ms.
+
 ## Boot and story flow
 
 The loading screen is a staged build: one slice per frame, with a progress
@@ -219,3 +239,34 @@ first-tap budget, story visible, story leads into a race, no freeze during it.
 | First tap -> story on screen | 949 ms freeze | ~0 ms |
 | Chapter change | ~950 ms stall | three frames, 80-130 ms each |
 | Worst frame during the story | 949 ms | 273 ms |
+
+## Per-frame CPU (4.7.2)
+
+Measured with `tools/cpucost.tscn`, which times each system directly and is
+independent of the rasteriser, so it transfers to a phone (where the CPU, not
+the GPU, is usually the limit). Microseconds per frame:
+
+| System | Before | After |
+|---|---|---|
+| update_visuals (5 cars) | 135 | 89 |
+| step_skid | 116 | 95 |
+| update_travel_city | 12 | 7.4 |
+| **total driven** | **543** | **512** |
+| **total, LOW tier** | 538 | **430** |
+
+What changed:
+
+- **Drift smoke and dust share one mesh and one material.** Every puff used to
+  allocate a `SphereMesh`, a `StandardMaterial3D`, a mesh instance and its RIDs;
+  two puffs per car per 50 ms made the allocator the busiest thing in a drift,
+  and a collection is a visible hitch.
+- **Skid marks iterate live slots only** and skip the instance-colour write when
+  the fade value has not changed. It used to walk all 288 slots and write 288
+  colours every frame, dirtying the whole MultiMesh buffer.
+- **The travel-city grid is rebuilt only when the camera crosses a cell.** It
+  walked a (2·span+1)² neighbourhood every 0.4 s, and building a block inside
+  that walk is what produced the 2.7 ms single-frame spikes.
+- **LOW tier and below skip rival eye-candy.** Body roll, squash, wheel spin,
+  dust and skid ribbons are per-car per-frame work; on a weak phone the rivals
+  are distance proxies for most of the lap anyway. The player's car keeps all of
+  it. `--tier=` on `cpucost.tscn` reproduces the comparison.

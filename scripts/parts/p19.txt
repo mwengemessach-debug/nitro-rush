@@ -202,14 +202,17 @@ func resolve_contacts(delta: float) -> void:
 
 
 func takedown(victim: CarState, by: CarState) -> void:
-	victim.stun = 1.2
-	victim.speed *= 0.55
-	victim.heading += randf_range(-0.55, 0.55)
+	# A takedown has to read as an event. Longer stun, more speed lost, a bigger
+	# spin, and the camera takes a hit so the player feels they did something.
+	victim.stun = 1.6
+	victim.speed *= 0.42
+	victim.heading += randf_range(-0.9, 0.9)
 	victim.drifting = false
 	victim.drift_score = 0.0
-	shake = maxf(shake, 0.55)
+	shake = maxf(shake, 0.72)
 	spawn_puff(victim.pos)
-	kick_body(victim, 0.85)
+	kick_body(victim, 1.0)
+	takedown_burst(victim.pos)
 	if by.is_player:
 		var bonus := 15000
 		career["takedowns"] = int(career.get("takedowns", 0)) + 1
@@ -222,6 +225,73 @@ func takedown(victim: CarState, by: CarState) -> void:
 		play_action("res://assets/sfx/crash.wav", -3.0)
 
 
+# ------------------------------------------------------------ impact burst
+## A short, bright ring plus sparks at the point of contact. One shared mesh,
+## one shared material, and the nodes live for a fifth of a second.
+var _bursts: Array = []
+
+
+func takedown_burst(pos: Vector3) -> void:
+	_nitro_resources()
+	for i in 7:
+		var sp := MeshInstance3D.new()
+		sp.mesh = _ring_mesh
+		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sp.position = pos + Vector3(randf_range(-0.6, 0.6), randf_range(0.2, 1.0), randf_range(-0.6, 0.6))
+		sp.scale = Vector3.ONE * 0.28
+		add_child(sp)
+		_bursts.append({ "node": sp, "life": 0.22, "vel": Vector3(
+			randf_range(-3.0, 3.0), randf_range(1.0, 4.5), randf_range(-3.0, 3.0)) })
+	flash("TAKEDOWN", 0.9)
+
+
+func tick_bursts(delta: float) -> void:
+	if _bursts.is_empty():
+		return
+	var keep: Array = []
+	for e: Dictionary in _bursts:
+		var n: Variant = e["node"]
+		if n == null or not is_instance_valid(n):
+			continue
+		e["life"] = float(e["life"]) - delta
+		if float(e["life"]) <= 0.0:
+			(n as Node).queue_free()
+			continue
+		keep.append(e)
+		var m := n as MeshInstance3D
+		m.position += (e["vel"] as Vector3) * delta
+		m.scale = Vector3.ONE * (0.28 + float(e["life"]) * 1.2)
+		m.transparency = clampf(1.0 - float(e["life"]) / 0.22, 0.0, 1.0)
+	_bursts = keep
+
+
+# ------------------------------------------------------------ near miss
+## Threading past a rival at speed is the single most repeatable thrill in an
+## arcade racer, and the base game said nothing when you did it. A near miss
+## pays a little nitro, flashes, and pops the frame.
+var _near_cd := 0.0
+
+
+func tick_near_miss(delta: float) -> void:
+	if _near_cd > 0.0:
+		_near_cd -= delta
+	if player == null or state != GState.RACE:
+		return
+	if _near_cd > 0.0 or player.speed < MAX_SPEED * 0.55:
+		return
+	for c in cars:
+		if c.is_player or c.finished:
+			continue
+		var d: float = player.pos.distance_to(c.pos)
+		if d < 3.05 and d > 1.35:
+			_near_cd = 0.9
+			player.nitro = minf(1.0, player.nitro + 0.10)
+			shake = maxf(shake, 0.16)
+			flash("NEAR MISS  + NITRO", 0.7)
+			play_action("res://assets/sfx/whoosh.wav", -12.0)
+			return
+
+
 ## Called from advance() when the road edge clamps a car.
 func wall_hit(c: CarState, delta: float) -> void:
 	c.speed *= 1.0 - clampf(2.6 * delta, 0.0, 0.45)
@@ -229,12 +299,113 @@ func wall_hit(c: CarState, delta: float) -> void:
 		c.wall_t += delta
 		kick_body(c, 0.35 + c.into_wall * 0.3)
 		if c.is_player:
-			shake = maxf(shake, 0.35)
+			# the harder the hit, the harder the frame shakes
+			shake = maxf(shake, 0.28 + c.into_wall * 0.42)
 			if c.wall_t > 0.7:
 				c.wall_t = 0.0
 				play_action("res://assets/sfx/crash.wav", -10.0)
 	elif c.is_player:
 		shake = maxf(shake, 0.12)
+
+
+# ------------------------------------------------------------ nitro juice
+## A burst of light and a shockwave the frame the bottle is fired, plus a
+## ribbon of light under the car while it burns. Both are cheap: the shockwave
+## is one ring mesh that exists for a third of a second, the trail is one
+## stretched quad that follows the car. Compared with the per-puff allocation
+## that used to happen in a drift, this is nothing.
+static var _ring_mesh: TorusMesh = null
+static var _ring_mat: StandardMaterial3D = null
+static var _trail_mesh: QuadMesh = null
+static var _trail_mat: StandardMaterial3D = null
+var _nitro_trail: MeshInstance3D = null
+
+
+func _nitro_resources() -> void:
+	if _ring_mesh == null:
+		_ring_mesh = TorusMesh.new()
+		_ring_mesh.inner_radius = 0.62
+		_ring_mesh.outer_radius = 0.78
+		_ring_mesh.rings = 18
+		_ring_mesh.ring_segments = 6
+		_ring_mat = StandardMaterial3D.new()
+		_ring_mat.albedo_color = Color(0.45, 0.80, 1.0, 0.85)
+		_ring_mat.emission_enabled = true
+		_ring_mat.emission = Color(0.35, 0.75, 1.0)
+		_ring_mat.emission_energy_multiplier = 3.0
+		_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_ring_mesh.material = _ring_mat
+	if _trail_mesh == null:
+		_trail_mesh = QuadMesh.new()
+		_trail_mesh.size = Vector2(1.5, 9.0)
+		_trail_mesh.orientation = PlaneMesh.FACE_Y
+		_trail_mat = StandardMaterial3D.new()
+		_trail_mat.albedo_color = Color(0.40, 0.85, 1.0, 0.55)
+		_trail_mat.emission_enabled = true
+		_trail_mat.emission = Color(0.30, 0.70, 1.0)
+		_trail_mat.emission_energy_multiplier = 2.4
+		_trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_trail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_trail_mesh.material = _trail_mat
+
+
+## The frame the bottle is fired.
+func nitro_fire() -> void:
+	_nitro_resources()
+	if player == null:
+		return
+	var ring := MeshInstance3D.new()
+	ring.mesh = _ring_mesh
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = player.pos + Vector3(0, 0.45, 0)
+	ring.scale = Vector3.ONE * 0.7
+	add_child(ring)
+	_nitro_rings.append({ "node": ring, "life": 0.34 })
+	flash("NITRO", 0.5)
+
+
+## A ribbon of light dragged under the car while it burns.
+func nitro_trail(p: CarState, _delta: float) -> void:
+	_nitro_resources()
+	if _nitro_trail == null or not is_instance_valid(_nitro_trail):
+		_nitro_trail = MeshInstance3D.new()
+		_nitro_trail.mesh = _trail_mesh
+		_nitro_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_nitro_trail)
+	_nitro_trail.visible = true
+	var fwd := Vector3(sin(p.heading), 0.0, cos(p.heading))
+	_nitro_trail.position = p.pos - fwd * 4.2 + Vector3(0, 0.35, 0)
+	_nitro_trail.rotation.y = p.heading
+
+
+var _nitro_rings: Array = []
+
+
+## Expands and fades the shockwave rings. Called once a frame from the race tick.
+func tick_nitro_fx(delta: float) -> void:
+	if _nitro_trail != null and is_instance_valid(_nitro_trail):
+		var burning: bool = player != null and player.nitro_active \
+			and state == GState.RACE
+		_nitro_trail.visible = burning
+	if _nitro_rings.is_empty():
+		return
+	var keep: Array = []
+	for e: Dictionary in _nitro_rings:
+		var n: Variant = e["node"]
+		if n == null or not is_instance_valid(n):
+			continue
+		e["life"] = float(e["life"]) - delta
+		if float(e["life"]) <= 0.0:
+			(n as Node).queue_free()
+			continue
+		keep.append(e)
+		var t: float = 1.0 - float(e["life"]) / 0.34
+		(n as Node3D).scale = Vector3.ONE * (0.7 + t * 4.2)
+		var a: float = clampf(1.0 - t, 0.0, 1.0) * 0.85
+		(n as MeshInstance3D).transparency = 1.0 - a
+	_nitro_rings = keep
 
 
 # ------------------------------------------------------------ drift scoring
@@ -753,10 +924,10 @@ func _puff_resources() -> void:
 	if _puff_mesh != null:
 		return
 	_puff_mesh = SphereMesh.new()
-	_puff_mesh.radius = 0.17
-	_puff_mesh.height = 0.34
+	_puff_mesh.radius = 0.13
+	_puff_mesh.height = 0.26
 	_puff_mat = StandardMaterial3D.new()
-	_puff_mat.albedo_color = Color(0.72, 0.70, 0.68, 0.26)
+	_puff_mat.albedo_color = Color(0.78, 0.77, 0.75, 0.16)
 	_puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_puff_mesh.material = _puff_mat

@@ -100,6 +100,9 @@ class CarState extends RefCounted:
 	# direction of travel, which lags behind heading while drifting
 	var vel_heading := 0.0
 	var slip := 0.0
+	## True on the frames the nitro bottle is actually burning. The flame is a
+	## visual; this is what the effects and the trail read.
+	var nitro_active := false
 	var into_wall := 0.0
 
 class HUDPainter extends Control:
@@ -673,6 +676,7 @@ func hud_paint(c: Control) -> void:
 	draw_story_banner(c, get_process_delta_time())
 	draw_dialogue(c)
 	if state == GState.RACE or state == GState.COUNTDOWN or state == GState.FINISH:
+		draw_speed_vignette(c)
 		draw_lens_wisps(c)
 		draw_speed_lines(c)
 		draw_minimap(c)
@@ -920,6 +924,9 @@ func _process(delta: float) -> void:
 		update_pickups(delta)
 		update_drivetrain(player, delta)
 		tick_ghost(player, delta)
+		tick_nitro_fx(delta)
+		tick_near_miss(delta)
+		tick_bursts(delta)
 		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)
@@ -998,10 +1005,21 @@ func step_player(p: CarState, delta: float) -> void:
 	var boosting := false
 	if nitro_held() and p.nitro > 0.0:
 		boosting = true
-		if p.nitro > 0.0:
-			p.nitro = max(0.0, p.nitro - NITRO_DRAIN * nitro_drain_mul() * delta)
+		# Firing the bottle is a moment, not a state: an instant kick of speed
+		# plus a hard shake on the frame it starts. Holding the button then
+		# sustains it. That kick is the difference between a nitro that feels
+		# like a stat and one that feels like being hit in the back.
+		if not p.nitro_active:
+			p.nitro_active = true
+			p.speed = minf(p.speed + 9.0, nitro_speed_of())
+			shake = maxf(shake, 0.42)
+			nitro_fire()
+		p.nitro = max(0.0, p.nitro - NITRO_DRAIN * nitro_drain_mul() * delta)
 		if not audio_nitro.playing:
 			audio_nitro.play()
+		nitro_trail(p, delta)
+	else:
+		p.nitro_active = false
 	var want_drift := drift_held() and absf(steer) > 0.1 and p.speed > 14.0
 	if want_drift and not p.drifting:
 		p.drifting = true
@@ -1215,19 +1233,43 @@ func orbit_camera_menu(delta: float) -> void:
 	cam.position = Vector3(c0.x + cos(a) * 70.0, 34.0, c0.z + sin(a) * 70.0)
 	cam.look_at(c0, Vector3.UP)
 
+var _boost_vis := 0.0
+
+
 func follow_camera(delta: float, fixed: bool) -> void:
 	if cam_override:
 		return
 	if player == null:
 		return
-	var target_fov: float = 68.0 + clampf(player.speed / MAX_SPEED, 0.0, 1.5) * 12.0
-	if nitro_held() and player.nitro > 0.0:
-		target_fov += 15.0
-	cam.fov = lerpf(cam.fov, target_fov, delta * 5.0)
+	# ---- camera drama, the way an arcade racer sells speed
+	# Three things stacked: FOV widens with speed, the camera pulls BACK as you
+	# go faster, and it snaps in when the throttle is released. That combination
+	# is most of why Asphalt feels violent at 300 km/h and a fixed camera at the
+	# same speed feels like a Sunday drive. The pull is smoothed separately from
+	# the car so it reads as the camera chasing rather than the car accelerating.
+	var spd_frac: float = clampf(player.speed / MAX_SPEED, 0.0, 1.6)
+	var target_fov: float = 56.0 + spd_frac * 13.0
+	if player.speed > MAX_SPEED * 1.02:
+		target_fov += (spd_frac - 1.02) * 26.0
+	var boosting := nitro_held() and player.nitro > 0.0
+	if boosting:
+		target_fov += 13.0
+	cam.fov = lerpf(cam.fov, clampf(target_fov, 55.0, 104.0), delta * 6.0)
 	# closer and lower than the base game: the car fills more of the frame and
 	# the road rushes at you, which is most of what "fast" feels like
-	var back := 10.0 if fixed else camera_distance()
-	var lift := 3.9 if fixed else 3.05
+	# Nitro pulls the camera back and drops it closer to the tarmac; lifting the
+	# nose of the shot makes the horizon rush up at the player.
+	_boost_vis = lerpf(_boost_vis, 1.0 if boosting else 0.0, delta * 4.0)
+	# Close and low. A wide FOV pushes the car away from the lens, so the fix is
+	# to bring the camera in as well: the car should fill roughly a fifth of the
+	# frame height, which is the framing both references use.
+	var back := 10.0 if fixed else camera_distance() + _boost_vis * 1.4
+	var lift := 3.9 if fixed else 2.45 - _boost_vis * 0.3
+	# speed shake: tiny, high frequency, scaled by speed and scaled again by
+	# nitro. Enough that the frame is never perfectly still at 250 km/h.
+	var sh := 0.012 * spd_frac + _boost_vis * 0.05
+	back += sin(menu_t * 41.0) * sh
+	lift += sin(menu_t * 53.0 + 1.7) * sh * 0.7
 	var dir := Vector3(sin(player.vel_heading), 0.0, cos(player.vel_heading))
 	var want := player.pos + dir * -back + Vector3(0, lift, 0)
 	cam.position = cam.position.lerp(want, clamp(delta * 8.5, 0.0, 1.0))
@@ -2820,14 +2862,17 @@ func resolve_contacts(delta: float) -> void:
 
 
 func takedown(victim: CarState, by: CarState) -> void:
-	victim.stun = 1.2
-	victim.speed *= 0.55
-	victim.heading += randf_range(-0.55, 0.55)
+	# A takedown has to read as an event. Longer stun, more speed lost, a bigger
+	# spin, and the camera takes a hit so the player feels they did something.
+	victim.stun = 1.6
+	victim.speed *= 0.42
+	victim.heading += randf_range(-0.9, 0.9)
 	victim.drifting = false
 	victim.drift_score = 0.0
-	shake = maxf(shake, 0.55)
+	shake = maxf(shake, 0.72)
 	spawn_puff(victim.pos)
-	kick_body(victim, 0.85)
+	kick_body(victim, 1.0)
+	takedown_burst(victim.pos)
 	if by.is_player:
 		var bonus := 15000
 		career["takedowns"] = int(career.get("takedowns", 0)) + 1
@@ -2840,6 +2885,73 @@ func takedown(victim: CarState, by: CarState) -> void:
 		play_action("res://assets/sfx/crash.wav", -3.0)
 
 
+# ------------------------------------------------------------ impact burst
+## A short, bright ring plus sparks at the point of contact. One shared mesh,
+## one shared material, and the nodes live for a fifth of a second.
+var _bursts: Array = []
+
+
+func takedown_burst(pos: Vector3) -> void:
+	_nitro_resources()
+	for i in 7:
+		var sp := MeshInstance3D.new()
+		sp.mesh = _ring_mesh
+		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sp.position = pos + Vector3(randf_range(-0.6, 0.6), randf_range(0.2, 1.0), randf_range(-0.6, 0.6))
+		sp.scale = Vector3.ONE * 0.28
+		add_child(sp)
+		_bursts.append({ "node": sp, "life": 0.22, "vel": Vector3(
+			randf_range(-3.0, 3.0), randf_range(1.0, 4.5), randf_range(-3.0, 3.0)) })
+	flash("TAKEDOWN", 0.9)
+
+
+func tick_bursts(delta: float) -> void:
+	if _bursts.is_empty():
+		return
+	var keep: Array = []
+	for e: Dictionary in _bursts:
+		var n: Variant = e["node"]
+		if n == null or not is_instance_valid(n):
+			continue
+		e["life"] = float(e["life"]) - delta
+		if float(e["life"]) <= 0.0:
+			(n as Node).queue_free()
+			continue
+		keep.append(e)
+		var m := n as MeshInstance3D
+		m.position += (e["vel"] as Vector3) * delta
+		m.scale = Vector3.ONE * (0.28 + float(e["life"]) * 1.2)
+		m.transparency = clampf(1.0 - float(e["life"]) / 0.22, 0.0, 1.0)
+	_bursts = keep
+
+
+# ------------------------------------------------------------ near miss
+## Threading past a rival at speed is the single most repeatable thrill in an
+## arcade racer, and the base game said nothing when you did it. A near miss
+## pays a little nitro, flashes, and pops the frame.
+var _near_cd := 0.0
+
+
+func tick_near_miss(delta: float) -> void:
+	if _near_cd > 0.0:
+		_near_cd -= delta
+	if player == null or state != GState.RACE:
+		return
+	if _near_cd > 0.0 or player.speed < MAX_SPEED * 0.55:
+		return
+	for c in cars:
+		if c.is_player or c.finished:
+			continue
+		var d: float = player.pos.distance_to(c.pos)
+		if d < 3.05 and d > 1.35:
+			_near_cd = 0.9
+			player.nitro = minf(1.0, player.nitro + 0.10)
+			shake = maxf(shake, 0.16)
+			flash("NEAR MISS  + NITRO", 0.7)
+			play_action("res://assets/sfx/whoosh.wav", -12.0)
+			return
+
+
 ## Called from advance() when the road edge clamps a car.
 func wall_hit(c: CarState, delta: float) -> void:
 	c.speed *= 1.0 - clampf(2.6 * delta, 0.0, 0.45)
@@ -2847,12 +2959,113 @@ func wall_hit(c: CarState, delta: float) -> void:
 		c.wall_t += delta
 		kick_body(c, 0.35 + c.into_wall * 0.3)
 		if c.is_player:
-			shake = maxf(shake, 0.35)
+			# the harder the hit, the harder the frame shakes
+			shake = maxf(shake, 0.28 + c.into_wall * 0.42)
 			if c.wall_t > 0.7:
 				c.wall_t = 0.0
 				play_action("res://assets/sfx/crash.wav", -10.0)
 	elif c.is_player:
 		shake = maxf(shake, 0.12)
+
+
+# ------------------------------------------------------------ nitro juice
+## A burst of light and a shockwave the frame the bottle is fired, plus a
+## ribbon of light under the car while it burns. Both are cheap: the shockwave
+## is one ring mesh that exists for a third of a second, the trail is one
+## stretched quad that follows the car. Compared with the per-puff allocation
+## that used to happen in a drift, this is nothing.
+static var _ring_mesh: TorusMesh = null
+static var _ring_mat: StandardMaterial3D = null
+static var _trail_mesh: QuadMesh = null
+static var _trail_mat: StandardMaterial3D = null
+var _nitro_trail: MeshInstance3D = null
+
+
+func _nitro_resources() -> void:
+	if _ring_mesh == null:
+		_ring_mesh = TorusMesh.new()
+		_ring_mesh.inner_radius = 0.62
+		_ring_mesh.outer_radius = 0.78
+		_ring_mesh.rings = 18
+		_ring_mesh.ring_segments = 6
+		_ring_mat = StandardMaterial3D.new()
+		_ring_mat.albedo_color = Color(0.45, 0.80, 1.0, 0.85)
+		_ring_mat.emission_enabled = true
+		_ring_mat.emission = Color(0.35, 0.75, 1.0)
+		_ring_mat.emission_energy_multiplier = 3.0
+		_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_ring_mesh.material = _ring_mat
+	if _trail_mesh == null:
+		_trail_mesh = QuadMesh.new()
+		_trail_mesh.size = Vector2(1.5, 9.0)
+		_trail_mesh.orientation = PlaneMesh.FACE_Y
+		_trail_mat = StandardMaterial3D.new()
+		_trail_mat.albedo_color = Color(0.40, 0.85, 1.0, 0.55)
+		_trail_mat.emission_enabled = true
+		_trail_mat.emission = Color(0.30, 0.70, 1.0)
+		_trail_mat.emission_energy_multiplier = 2.4
+		_trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_trail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_trail_mesh.material = _trail_mat
+
+
+## The frame the bottle is fired.
+func nitro_fire() -> void:
+	_nitro_resources()
+	if player == null:
+		return
+	var ring := MeshInstance3D.new()
+	ring.mesh = _ring_mesh
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = player.pos + Vector3(0, 0.45, 0)
+	ring.scale = Vector3.ONE * 0.7
+	add_child(ring)
+	_nitro_rings.append({ "node": ring, "life": 0.34 })
+	flash("NITRO", 0.5)
+
+
+## A ribbon of light dragged under the car while it burns.
+func nitro_trail(p: CarState, _delta: float) -> void:
+	_nitro_resources()
+	if _nitro_trail == null or not is_instance_valid(_nitro_trail):
+		_nitro_trail = MeshInstance3D.new()
+		_nitro_trail.mesh = _trail_mesh
+		_nitro_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_nitro_trail)
+	_nitro_trail.visible = true
+	var fwd := Vector3(sin(p.heading), 0.0, cos(p.heading))
+	_nitro_trail.position = p.pos - fwd * 4.2 + Vector3(0, 0.35, 0)
+	_nitro_trail.rotation.y = p.heading
+
+
+var _nitro_rings: Array = []
+
+
+## Expands and fades the shockwave rings. Called once a frame from the race tick.
+func tick_nitro_fx(delta: float) -> void:
+	if _nitro_trail != null and is_instance_valid(_nitro_trail):
+		var burning: bool = player != null and player.nitro_active \
+			and state == GState.RACE
+		_nitro_trail.visible = burning
+	if _nitro_rings.is_empty():
+		return
+	var keep: Array = []
+	for e: Dictionary in _nitro_rings:
+		var n: Variant = e["node"]
+		if n == null or not is_instance_valid(n):
+			continue
+		e["life"] = float(e["life"]) - delta
+		if float(e["life"]) <= 0.0:
+			(n as Node).queue_free()
+			continue
+		keep.append(e)
+		var t: float = 1.0 - float(e["life"]) / 0.34
+		(n as Node3D).scale = Vector3.ONE * (0.7 + t * 4.2)
+		var a: float = clampf(1.0 - t, 0.0, 1.0) * 0.85
+		(n as MeshInstance3D).transparency = 1.0 - a
+	_nitro_rings = keep
 
 
 # ------------------------------------------------------------ drift scoring
@@ -3371,10 +3584,10 @@ func _puff_resources() -> void:
 	if _puff_mesh != null:
 		return
 	_puff_mesh = SphereMesh.new()
-	_puff_mesh.radius = 0.17
-	_puff_mesh.height = 0.34
+	_puff_mesh.radius = 0.13
+	_puff_mesh.height = 0.26
 	_puff_mat = StandardMaterial3D.new()
-	_puff_mat.albedo_color = Color(0.72, 0.70, 0.68, 0.26)
+	_puff_mat.albedo_color = Color(0.78, 0.77, 0.75, 0.16)
 	_puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_puff_mesh.material = _puff_mat
@@ -3725,14 +3938,18 @@ func draw_speed_lines(c: Control) -> void:
 	for i in count:
 		var ang := rng.randf_range(0.0, TAU)
 		# start well out toward the corner and run off the edge of the frame
-		var inner := rng.randf_range(0.80, 1.02) * vp.y
+		var inner := rng.randf_range(0.95, 1.15) * vp.y
 		var length := rng.randf_range(0.10, 0.22) * vp.y * (0.6 + fast)
 		var dir := Vector2(cos(ang), sin(ang))
 		var a := inner / vp.y
-		var alpha := clampf((a - 0.78) * 2.2, 0.0, 1.0) * 0.30 * fast
+		var alpha := clampf((a - 0.92) * 2.6, 0.0, 1.0) * 0.22 * fast
 		var col := Color(0.80, 0.92, 1.0, alpha)
 		if boosting:
 			col = Color(0.60, 0.84, 1.0, alpha * 1.5)
+		# The streaks also travel: a static starburst reads as a decal, a
+		# starburst whose lines are sliding outward reads as speed.
+		var travel := fmod(menu_t * (0.9 + fast * 1.6) + float(i) * 0.137, 1.0)
+		inner += travel * length * 0.45
 		c.draw_line(centre + dir * inner, centre + dir * (inner + length), col,
 			clampf(1.0 + fast * 1.5, 1.0, 2.5))
 
@@ -3923,7 +4140,41 @@ func camera_distance() -> float:
 	if player == null:
 		return 7.9
 	var t: float = clampf(player.speed / maxf(top_speed(), 1.0), 0.0, 1.35)
-	return lerpf(7.2, 9.6, t)
+	return lerpf(6.0, 7.9, t)
+
+
+## Radial speed vignette: the corners darken and a faint blue wash pulls the eye
+## to the centre as the car goes faster. Cheap (six filled rects per side), and
+## it is the thing that makes 250 km/h feel different from 120.
+func draw_speed_vignette(c: Control) -> void:
+	if player == null or state != GState.RACE:
+		return
+	var fast: float = clampf((player.speed / MAX_SPEED - 0.35) / 0.65, 0.0, 1.0)
+	var boosting := nitro_held() and player.nitro > 0.0
+	if boosting:
+		fast = minf(1.0, fast + 0.35)
+	if fast <= 0.02:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var bands := 7
+	var maxw: float = vp.y * 0.22 * fast
+	var tint := Color(0.05, 0.10, 0.22, 0.30 * fast)
+	if boosting:
+		tint = Color(0.10, 0.24, 0.45, 0.34 * fast)
+	for i in bands:
+		var t := float(i) / float(bands)
+		var w: float = maxw * (1.0 - t)
+		var a := tint
+		a.a = tint.a * t
+		# left and right, then a thinner pair top and bottom so the frame is
+		# framed rather than letterboxed
+		c.draw_rect(Rect2(0.0, 0.0, w, vp.y), a)
+		c.draw_rect(Rect2(vp.x - w, 0.0, w, vp.y), a)
+		var h: float = w * 0.55
+		var b := tint
+		b.a = tint.a * t * 0.7
+		c.draw_rect(Rect2(0.0, 0.0, vp.x, h * (1.0 - t)), b)
+		c.draw_rect(Rect2(0.0, vp.y - h * (1.0 - t), vp.x, h * (1.0 - t)), b)
 
 # ============================================================
 #  NITRO RUSH - part p22: PRESENCE PASS
@@ -4584,14 +4835,18 @@ func grade_district() -> void:
 			if we.environment == null:
 				continue
 			var env := we.environment
+			# Punchier grade: more contrast, more saturation, a stronger bloom at
+			# night. The old values were safe and made everything read as flat
+			# pastel; an arcade racer's frame should look like a poster.
 			env.glow_enabled = true
-			env.glow_intensity = lerpf(0.55, 1.25, night)
-			env.glow_bloom = lerpf(0.03, 0.16, night)
-			env.glow_hdr_threshold = lerpf(1.15, 0.85, night)
+			env.glow_intensity = lerpf(0.85, 1.55, night)
+			env.glow_strength = lerpf(1.0, 1.25, night)
+			env.glow_bloom = lerpf(0.06, 0.22, night)
+			env.glow_hdr_threshold = lerpf(1.05, 0.78, night)
 			env.adjustment_enabled = true
-			env.adjustment_brightness = lerpf(1.02, 0.94, night)
-			env.adjustment_contrast = lerpf(1.06, 1.20, night)
-			env.adjustment_saturation = lerpf(1.12, 1.22, night)
+			env.adjustment_brightness = lerpf(1.04, 0.96, night)
+			env.adjustment_contrast = lerpf(1.14, 1.30, night)
+			env.adjustment_saturation = lerpf(1.22, 1.34, night)
 			env.fog_light_color = d["horizon"]
 			env.fog_density = lerpf(0.0014, 0.0026, night)
 			env.fog_sky_affect = 0.30

@@ -162,19 +162,43 @@ func orbit_camera_menu(delta: float) -> void:
 	cam.position = Vector3(c0.x + cos(a) * 70.0, 34.0, c0.z + sin(a) * 70.0)
 	cam.look_at(c0, Vector3.UP)
 
+var _boost_vis := 0.0
+
+
 func follow_camera(delta: float, fixed: bool) -> void:
 	if cam_override:
 		return
 	if player == null:
 		return
-	var target_fov: float = 68.0 + clampf(player.speed / MAX_SPEED, 0.0, 1.5) * 12.0
-	if nitro_held() and player.nitro > 0.0:
-		target_fov += 15.0
-	cam.fov = lerpf(cam.fov, target_fov, delta * 5.0)
+	# ---- camera drama, the way an arcade racer sells speed
+	# Three things stacked: FOV widens with speed, the camera pulls BACK as you
+	# go faster, and it snaps in when the throttle is released. That combination
+	# is most of why Asphalt feels violent at 300 km/h and a fixed camera at the
+	# same speed feels like a Sunday drive. The pull is smoothed separately from
+	# the car so it reads as the camera chasing rather than the car accelerating.
+	var spd_frac: float = clampf(player.speed / MAX_SPEED, 0.0, 1.6)
+	var target_fov: float = 56.0 + spd_frac * 13.0
+	if player.speed > MAX_SPEED * 1.02:
+		target_fov += (spd_frac - 1.02) * 26.0
+	var boosting := nitro_held() and player.nitro > 0.0
+	if boosting:
+		target_fov += 13.0
+	cam.fov = lerpf(cam.fov, clampf(target_fov, 55.0, 104.0), delta * 6.0)
 	# closer and lower than the base game: the car fills more of the frame and
 	# the road rushes at you, which is most of what "fast" feels like
-	var back := 10.0 if fixed else camera_distance()
-	var lift := 3.9 if fixed else 3.05
+	# Nitro pulls the camera back and drops it closer to the tarmac; lifting the
+	# nose of the shot makes the horizon rush up at the player.
+	_boost_vis = lerpf(_boost_vis, 1.0 if boosting else 0.0, delta * 4.0)
+	# Close and low. A wide FOV pushes the car away from the lens, so the fix is
+	# to bring the camera in as well: the car should fill roughly a fifth of the
+	# frame height, which is the framing both references use.
+	var back := 10.0 if fixed else camera_distance() + _boost_vis * 1.4
+	var lift := 3.9 if fixed else 2.45 - _boost_vis * 0.3
+	# speed shake: tiny, high frequency, scaled by speed and scaled again by
+	# nitro. Enough that the frame is never perfectly still at 250 km/h.
+	var sh := 0.012 * spd_frac + _boost_vis * 0.05
+	back += sin(menu_t * 41.0) * sh
+	lift += sin(menu_t * 53.0 + 1.7) * sh * 0.7
 	var dir := Vector3(sin(player.vel_heading), 0.0, cos(player.vel_heading))
 	var want := player.pos + dir * -back + Vector3(0, lift, 0)
 	cam.position = cam.position.lerp(want, clamp(delta * 8.5, 0.0, 1.0))

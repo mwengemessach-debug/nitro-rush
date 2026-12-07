@@ -49,6 +49,9 @@ func _process(delta: float) -> void:
 		update_pickups(delta)
 		update_drivetrain(player, delta)
 		tick_ghost(player, delta)
+		tick_nitro_fx(delta)
+		tick_near_miss(delta)
+		tick_bursts(delta)
 		for c in cars:
 			update_visuals(c)
 		follow_camera(delta, false)
@@ -127,10 +130,21 @@ func step_player(p: CarState, delta: float) -> void:
 	var boosting := false
 	if nitro_held() and p.nitro > 0.0:
 		boosting = true
-		if p.nitro > 0.0:
-			p.nitro = max(0.0, p.nitro - NITRO_DRAIN * nitro_drain_mul() * delta)
+		# Firing the bottle is a moment, not a state: an instant kick of speed
+		# plus a hard shake on the frame it starts. Holding the button then
+		# sustains it. That kick is the difference between a nitro that feels
+		# like a stat and one that feels like being hit in the back.
+		if not p.nitro_active:
+			p.nitro_active = true
+			p.speed = minf(p.speed + 9.0, nitro_speed_of())
+			shake = maxf(shake, 0.42)
+			nitro_fire()
+		p.nitro = max(0.0, p.nitro - NITRO_DRAIN * nitro_drain_mul() * delta)
 		if not audio_nitro.playing:
 			audio_nitro.play()
+		nitro_trail(p, delta)
+	else:
+		p.nitro_active = false
 	var want_drift := drift_held() and absf(steer) > 0.1 and p.speed > 14.0
 	if want_drift and not p.drifting:
 		p.drifting = true
