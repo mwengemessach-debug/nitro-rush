@@ -46,6 +46,21 @@ keytool -genkeypair -keystore "$PWD/ci/debug.keystore" -alias androiddebugkey \
   -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 
 echo "=== [5/7] Godot editor settings + export preset ==="
+# Godot silently drops a preset whose index collides with another one, so a
+# duplicated [preset.N] header removes an entire target without a word: that
+# is how the armv7 build vanished. Refuse to go further with broken presets.
+PRESET_DUPES=$(grep -o '^\[preset\.[0-9]*\]' export_presets.cfg | sort | uniq -d)
+if [ -n "$PRESET_DUPES" ]; then
+  echo "!!! duplicate export preset index in export_presets.cfg: $PRESET_DUPES"
+  exit 1
+fi
+for want in "Android" "Android arm64" "Android armv7" "Android Emulator" "Web"; do
+  if ! grep -q "^name=\"$want\"$" export_presets.cfg; then
+    echo "!!! export preset '$want' is missing from export_presets.cfg"
+    exit 1
+  fi
+done
+echo "export presets ok: $(grep -c '^\[preset\.[0-9]*\]$' export_presets.cfg) presets"
 sed -i 's|^keystore/debug=""|keystore/debug="'"$PWD"'/ci/debug.keystore"|' export_presets.cfg
 sed -i 's|^keystore/debug_user=""|keystore/debug_user="androiddebugkey"|' export_presets.cfg
 sed -i 's|^keystore/debug_password=""|keystore/debug_password="android"|' export_presets.cfg
