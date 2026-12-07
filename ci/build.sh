@@ -160,6 +160,25 @@ API="https://api.github.com/repos/$GITHUB_REPOSITORY"
 UP="https://uploads.github.com/repos/$GITHUB_REPOSITORY"
 AUTH="Authorization: token $GITHUB_TOKEN"
 
+# Uploading is the one step that can lose to something outside this build:
+# a slow API, or another run publishing the same tag at the same moment.
+# Retrying here is cheap and a build that passed every check must not go red
+# because a release asset raced.
+upload() {   # $1 = file, $2 = asset name, $3 = mime
+  local i rc=1
+  for i in 1 2 3 4; do
+    curl -sf -X POST -H "$AUTH" -H "Content-Type: $3" \
+      --data-binary @"$1" "$UP/releases/$REL_ID/assets?name=$2" && rc=0 && break
+    echo "   upload of $2 failed (attempt $i), retrying in $((i*5))s"
+    sleep $((i*5))
+    # the release may have been replaced under us; re-resolve its id
+    local nid
+    nid=$(curl -sf -H "$AUTH" "$API/releases/tags/latest" | jq -r '.id // empty' || true)
+    [ -n "$nid" ] && REL_ID="$nid"
+  done
+  return $rc
+}
+
 OLD_ID=$(curl -sf -H "$AUTH" "$API/releases/tags/latest" | jq -r '.id // empty' || true)
 if [ -n "$OLD_ID" ]; then
   curl -sf -X DELETE -H "$AUTH" "$API/releases/$OLD_ID" || true
@@ -171,15 +190,14 @@ REL_ID=$(curl -sf -X POST -H "$AUTH" -H "Accept: application/vnd.github.v3+json"
   -d '{"tag_name":"latest","target_commitish":"main","name":"Nitro Rush APK","prerelease":true}' \
   | jq -r '.id')
 
-curl -sf -X POST -H "$AUTH" -H "Content-Type: application/vnd.android.package-archive" \
-  --data-binary @builds/NitroRush.apk \
-  "$UP/releases/$REL_ID/assets?name=NitroRush.apk"
+upload builds/NitroRush.apk NitroRush.apk application/vnd.android.package-archive \
+  || { echo "!!! could not publish NitroRush.apk"; exit 1; }
+echo "uploaded NitroRush.apk"
 
 for a in NitroRush-arm64.apk NitroRush-armv7.apk; do
   if [ -f "builds/$a" ]; then
-    curl -sf -X POST -H "$AUTH" -H "Content-Type: application/vnd.android.package-archive" \
-      --data-binary @"builds/$a" \
-      "$UP/releases/$REL_ID/assets?name=$a"
+    upload "builds/$a" "$a" application/vnd.android.package-archive \
+      || { echo "!!! could not publish $a"; exit 1; }
     echo "uploaded $a"
   fi
 done
@@ -188,9 +206,8 @@ done
 # every push, so anything uploaded by hand disappears -- it has to be built
 # here or it is not really published.
 if [ -f builds/nitrorush-web.zip ]; then
-  curl -sf -X POST -H "$AUTH" -H "Content-Type: application/zip" \
-    --data-binary @builds/nitrorush-web.zip \
-    "$UP/releases/$REL_ID/assets?name=nitrorush-web.zip"
+  upload builds/nitrorush-web.zip nitrorush-web.zip application/zip \
+    || { echo "!!! could not publish nitrorush-web.zip"; exit 1; }
   echo ""
   echo "web build published: nitrorush-web.zip"
 fi
@@ -239,26 +256,50 @@ if [ "${EMU_TEST:-1}" = "1" ]; then
 
   echo "--- booting emulator"
   # GPU backend matters: swiftshader_indirect renders a black screen for this
-  # game (its GLES3 surface creation fails), even though the process runs fine.
-  # ANGLE on top of Mesa/llvmpipe has complete GLES3 and does render. Host
-  # GL first (the runner has Mesa), then ANGLE, then plain swiftshader.
+  # game (its GLES3 surface never comes up) even though the process runs fine,
+  # so every screenshot came back blank while the game itself was healthy.
+  # "host" uses Mesa/llvmpipe through GLX -- which needs an X display, so the
+  # emulator is launched under Xvfb. Vulkan stays off: the game is GL anyway.
   export LIBGL_ALWAYS_SOFTWARE=1
   export GALLIUM_DRIVER=llvmpipe
   EMU_GPU="${EMU_GPU:-host}"
   echo "--- emulator GPU backend: $EMU_GPU"
-  nohup emulator -avd nitrorush -no-window -no-audio -no-snapshot -no-boot-anim \
-    -gpu "$EMU_GPU" -feature AllowHostDriverOpenGL -feature -Vulkan \
-    -camera-back none -camera-front none \
-    -netdelay none -netspeed full > emulator.log 2>&1 &
-  adb start-server
-  BOOTED=0
-  for i in $(seq 1 60); do
-    sleep 10
-    if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
-      BOOTED=1; echo "emulator booted after $((i*10))s"; break
+  if ! command -v xvfb-run >/dev/null 2>&1; then
+    (sudo apt-get update -qq && sudo apt-get install -y -qq xvfb) 2>/dev/null || true
+  fi
+
+  boot_emu() {   # $1 = gpu backend
+    pkill -f "emulator -avd" 2>/dev/null || true
+    sleep 2
+    local launcher=(env)
+    if command -v xvfb-run >/dev/null 2>&1; then
+      launcher=(xvfb-run -a -s "-screen 0 1280x720x24")
+      [ "$1" = "swiftshader_indirect" ] && launcher=(env)
     fi
-  done
-  if [ "$BOOTED" != "1" ]; then echo "!!! emulator did not boot"; tail -30 emulator.log; exit 1; fi
+    nohup "${launcher[@]}" emulator -avd nitrorush -no-window -no-audio -no-snapshot \
+      -no-boot-anim -gpu "$1" -feature AllowHostDriverOpenGL -feature -Vulkan \
+      -camera-back none -camera-front none \
+      -netdelay none -netspeed full > emulator.log 2>&1 &
+    adb kill-server >/dev/null 2>&1 || true
+    adb start-server >/dev/null 2>&1 || true
+    for i in $(seq 1 45); do
+      sleep 10
+      if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+        echo "emulator booted after $((i*10))s on gpu=$1"; return 0
+      fi
+      adb devices 2>/dev/null | grep -q "emulator-.* device" || true
+    done
+    echo "!!! emulator did not boot on gpu=$1"
+    tail -15 emulator.log
+    return 1
+  }
+
+  if ! boot_emu "$EMU_GPU"; then
+    echo "--- falling back to swiftshader_indirect"
+    EMU_GPU="swiftshader_indirect"
+    boot_emu "$EMU_GPU" || { echo "!!! emulator never booted"; exit 1; }
+  fi
+  echo "EMU_GPU_USED=$EMU_GPU"
 
   set +e
   timeout 600 python3 tools/emu_test.py

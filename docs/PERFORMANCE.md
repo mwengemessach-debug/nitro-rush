@@ -41,6 +41,26 @@ oscillate).
 Render scale is the lever that matters: a Mali-400 class GPU runs out of fill
 rate long before it runs out of triangles.
 
+### Anti-aliasing
+
+`project.godot` shipped with **every** anti-aliasing setting off, so the frame
+had none at all and every thin edge (rails, wires, leaves, the crowd) crawled
+and sparkled as soon as the car moved. At 200 km/h that reads as cheap.
+
+Measured on 4.7.2, the `gl_compatibility` renderer implements **only MSAA**:
+setting TAA or FXAA on it logs "not available when using the Forward+ renderer"
+and does nothing. So the fix is one lever, tied to tier:
+
+| Tier | MSAA | Debanding |
+|---|---|---|
+| POTATO / LOW | off | off |
+| MEDIUM | 2x | on |
+| HIGH | 4x | on |
+
+MSAA only multiplies the edges that exist, so it costs no extra draw calls and
+no measurable CPU. Night districts also got filmic tonemapping so the neon
+highlights stop clipping to flat white inside the glow pass.
+
 Players override it with **Q** in the garage (`AUTO`/`POTATO`/`LOW`/`MEDIUM`/
 `HIGH`), and the choice persists in the career save.
 
@@ -81,11 +101,22 @@ finish rank).
 
 ## Honest limits
 
-* No Android emulator was available in the build environment (no KVM), so the
-  APK was **not** run on an emulated device. It is verified as: valid zip,
-  correct native libraries per split, correct manifest/dex/resources, CI soak
-  test green, and playthrough-verified in the browser build on the same
-  renderer.
+* **The APK is now actually run on an Android device in CI.** GitHub's Linux
+  runners have KVM, so every build boots an x86_64 Android 33 AVD, installs
+  the real APK, launches it and drives it. That run has passed: the activity
+  starts, the process stays alive, no crash dialog, no SIGSEGV, five chapters
+  rebuilt and raced, no frozen frames, no multi-second stall, node count
+  bounded. Frame times from the emulator (median 18 ms on a software GPU) are
+  a smoke signal, not a phone measurement.
+* It is still an **emulator with a software rasteriser**, not a physical
+  low-end phone. GPU-bound behaviour (fill rate, thermal throttling, a real
+  Mali/Adreno driver) cannot be reproduced there. What the emulator proves is
+  that the build installs, launches, renders, and the game logic survives on
+  Android's own runtime.
+* Screenshot evidence was briefly all-white after the switch to the emulator:
+  SwiftShader gave the game no working GLES3 surface, so every frame was
+  blank while the game itself was healthy. The harness now boots the AVD on
+  host GL (Mesa/llvmpipe) with Vulkan disabled.
 * Frame times measured in CI are on a software rasteriser and are not
   predictive of phone performance. They only catch pathological regressions.
 * A `user://perf_report.txt` is written at runtime with the real device's
@@ -101,8 +132,17 @@ matter are draw calls and triangles submitted.
 | Stage | Draw calls | Triangles |
 |---|---|---|
 | Baseline (one node per city piece) | 1858 | ~453,000 |
-| City baked into 44 chunks | 326 | ~255,000 |
-| Worst case (start straight) | 497 | ~417,000 |
+| City baked into 44 chunks, Godot 4.3 | 326 | ~251,000 |
+| Same source, Godot 4.7.2 | **214** | ~221,000 |
+| Worst case (start straight, 4.7.2) | 384 | ~358,000 |
+
+Moving from 4.3 to 4.7.2 cut draw calls by a third with **no code change**:
+4.7's batching merges more of the same material state per frame, so the same
+44 chunks and 5 cars are submitted in fewer calls. Mid-lap dropped from
+155-162 draws to 135-162.
+
+Anti-aliasing was added in the same pass (see below) and is free in draw
+calls: 217 vs 214 draws, identical 7.0 ms/143 fps of CPU time.
 
 What changed:
 

@@ -5301,6 +5301,34 @@ func apply_quality(tier: int, reason: String = "") -> void:
 				env.glow_enabled = quality >= Q.LOW
 				env.ssao_enabled = false          # never on this renderer
 				env.fog_enabled = quality >= Q.LOW
+	# Anti-aliasing. project.godot ships with every AA off, so until now the
+	# frame had none at all: every edge crawled and sparkled as the car moved,
+	# which at 200 km/h reads as cheap rather than fast. Measured on 4.7.2, the
+	# gl_compatibility renderer only implements MSAA -- TAA and FXAA both warn
+	# "not available for this renderer" and quietly do nothing -- so this is one
+	# lever, not three, and it goes where the pixels are thin leaves and rails.
+	var aa := Viewport.MSAA_DISABLED
+	match quality:
+		Q.HIGH:
+			aa = Viewport.MSAA_4X
+		Q.MEDIUM:
+			aa = Viewport.MSAA_2X
+	var root_vp := get_viewport()
+	if root_vp != null:
+		root_vp.msaa_3d = aa
+		root_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		root_vp.use_taa = false
+		root_vp.use_debanding = quality >= Q.MEDIUM
+	# Tonemapping and reflections. Filmic keeps the neon highlights of the night
+	# districts from clipping to white, which is what the glow pass feeds on.
+	for child in get_children():
+		if child is WorldEnvironment:
+			var we2 := child as WorldEnvironment
+			if we2.environment != null:
+				we2.environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+				we2.environment.reflected_light_source = \
+					Environment.REFLECTION_SOURCE_SKY if quality >= Q.MEDIUM \
+					else Environment.REFLECTION_SOURCE_DISABLED
 	# HUD effects
 	_low_effects = quality <= Q.LOW
 
