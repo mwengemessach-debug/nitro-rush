@@ -79,10 +79,17 @@ frames to a playable menu.
 
 | Artifact | Size |
 |---|---|
-| APK, arm64 only | 43.5 MB |
-| APK, armv7 only | 45.6 MB |
-| APK, universal | 67.5 MB |
-| Web (wasm + pck) | 23.4 MB |
+| APK, arm64 only | 42.8 MB |
+| APK, armv7 only | 46.1 MB |
+| APK, universal | 72.1 MB |
+| Web (wasm + pck) | 24.1 MB |
+
+All four are built and published together by CI on Godot 4.7.2. The 32-bit
+split is the one cheap low-end phones need, and it had silently disappeared:
+`export_presets.cfg` contained two blocks both indexed `[preset.3]`, and Godot
+drops a preset whose index collides without reporting anything. The emulator
+preset is now `[preset.4]`, and the build refuses to run if any preset index
+is duplicated or a required preset name is missing.
 
 Music was re-encoded from 44.1 kHz/16-bit to 22 kHz/8-bit: 8.8 MB → 2.3 MB.
 The PCK dropped from 23.6 MB to 16.8 MB. Test scaffolding is excluded from all
