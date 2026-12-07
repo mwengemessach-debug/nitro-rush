@@ -175,6 +175,34 @@ that chapter, so the story appears immediately; the first-tap cost went from
 949 ms to ~0 ms. Later chapter changes are split across three frames
 (track, scenery, cars) instead of one ~950 ms stall.
 
+### The interface could be skipped entirely (found on the emulator)
+
+The Android emulator run found the worst bug in this pass. The watchdog was
+measuring **total** boot time rather than the current stage: `_boot_stage_started`
+was set once and never advanced, so once boot passed 9 s the comparison stayed
+true forever and every remaining stage was skipped, one per frame, in a burst.
+Stage 6 is the only place the HUD and the menu labels are created, so a slow
+phone got a game with **no interface at all** — no menu, no speed, no lap
+counter, no result screen — and wrote to the null labels every frame:
+
+```
+[Boot] stage 6 overran (9007 ms), skipping
+SCRIPT ERROR: Invalid assignment of property or key 'text' ... base Nil
+SCRIPT ERROR: Cannot call method 'queue_redraw' on a null value.
+```
+
+That is precisely the low-end-phone case, on every launch, and nothing in the
+headless gates caught it because a fast machine never hits the budget.
+
+Fixed: the clock restarts after every stage and after every skip, so the
+budget is genuinely per-stage. A skipped stage may cost scenery; it may never
+cost the interface — the skip path and `_finish_boot()` both call
+`_ensure_core_ui()`, which rebuilds the HUD, labels and audio if they are
+missing. The HUD is also built *before* the audio synthesis, which is the
+slowest stage on a weak CPU. `tools/watchdog_test.tscn` forces the condition
+with a 1 ms stage budget: it fails 2 assertions on the old code and passes 10
+now, and it is gated in CI.
+
 `tools/boot_test.tscn` gates all of this in CI: boot budget, menu state,
 first-tap budget, story visible, story leads into a race, no freeze during it.
 

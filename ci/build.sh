@@ -179,6 +179,7 @@ AUTH="Authorization: token $GITHUB_TOKEN"
 # because a release asset raced.
 upload() {   # $1 = file, $2 = asset name, $3 = mime
   local i rc=1
+  drop_asset "$2"
   for i in 1 2 3 4; do
     curl -sf -X POST -H "$AUTH" -H "Content-Type: $3" \
       --data-binary @"$1" "$UP/releases/$REL_ID/assets?name=$2" && rc=0 && break
@@ -192,16 +193,47 @@ upload() {   # $1 = file, $2 = asset name, $3 = mime
   return $rc
 }
 
-OLD_ID=$(curl -sf -H "$AUTH" "$API/releases/tags/latest" | jq -r '.id // empty' || true)
-if [ -n "$OLD_ID" ]; then
-  curl -sf -X DELETE -H "$AUTH" "$API/releases/$OLD_ID" || true
-  curl -sf -X DELETE -H "$AUTH" "$API/git/refs/tags/latest" || true
-fi
+# Get-or-create, then replace assets in place. Deleting the release first was
+# the wrong shape: two runs publishing at once deleted each other's assets
+# mid-upload and the loser failed a green build with curl 22. Touching the tag
+# is also what 422'd -- a deleted tag cannot be recreated in the same second.
+release_id() {
+  curl -sf -H "$AUTH" "$API/releases/tags/latest" | jq -r '.id // empty' 2>/dev/null || true
+}
 
-REL_ID=$(curl -sf -X POST -H "$AUTH" -H "Accept: application/vnd.github.v3+json" \
-  "$API/releases" \
-  -d '{"tag_name":"latest","target_commitish":"main","name":"Nitro Rush APK","prerelease":true}' \
-  | jq -r '.id')
+REL_ID=$(release_id)
+if [ -z "$REL_ID" ]; then
+  echo "--- creating the latest release"
+  for i in 1 2 3 4; do
+    curl -sS -X POST -H "$AUTH" -H "Accept: application/vnd.github.v3+json" \
+      "$API/releases" \
+      -d '{"tag_name":"latest","target_commitish":"main","name":"Nitro Rush APK","prerelease":true}' \
+      > /tmp/rel.json 2>/dev/null || true
+    REL_ID=$(jq -r '.id // empty' /tmp/rel.json 2>/dev/null || true)
+    [ -n "$REL_ID" ] && break
+    # someone else may have created it in the meantime -- that is fine
+    REL_ID=$(release_id)
+    [ -n "$REL_ID" ] && break
+    echo "   release create failed (attempt $i), retrying in $((i*5))s"
+    sleep $((i*5))
+  done
+fi
+if [ -z "$REL_ID" ]; then
+  echo "!!! could not create or find the latest release"
+  exit 1
+fi
+echo "release id: $REL_ID"
+
+# Remove any asset of the same name first, so a re-upload is idempotent
+# instead of a 422 duplicate.
+drop_asset() {   # $1 = asset name
+  local aid
+  aid=$(curl -sf -H "$AUTH" "$API/releases/$REL_ID/assets?per_page=100" \
+    | jq -r --arg n "$1" '.[] | select(.name == $n) | .id' 2>/dev/null | head -1 || true)
+  if [ -n "$aid" ]; then
+    curl -sf -X DELETE -H "$AUTH" "$API/releases/assets/$aid" || true
+  fi
+}
 
 upload builds/NitroRush.apk NitroRush.apk application/vnd.android.package-archive \
   || { echo "!!! could not publish NitroRush.apk"; exit 1; }
