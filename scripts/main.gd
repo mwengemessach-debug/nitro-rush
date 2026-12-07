@@ -2891,7 +2891,11 @@ func draw_minimap(c: Control) -> void:
 	_compute_track_bounds()
 	var vp: Vector2 = c.get_viewport_rect().size
 	var s := vp.y / 720.0
-	var box := Rect2(vp.x - 190.0 * s, 20.0 * s, 170.0 * s, 130.0 * s)
+	# The minimap has to fit too: on a portrait phone 170*s is wider than the
+	# screen. Shrink it to a fraction of the width when it has to be.
+	var mm_w := minf(170.0 * s, vp.x * 0.42)
+	var mm_h := mm_w * 0.76
+	var box := Rect2(maxf(10.0 * s, vp.x - mm_w - 20.0 * s), 20.0 * s, mm_w, mm_h)
 	c.draw_rect(box.grow(6.0 * s), Color(0, 0, 0, 0.45))
 	c.draw_rect(box.grow(6.0 * s), Color(1, 1, 1, 0.18), false, 1.5 * s)
 	var step := maxi(1, n_pts / 90)
@@ -3129,15 +3133,37 @@ func garage_key(keycode: int) -> bool:
 # ------------------------------------------------------------ responsive HUD
 ## Re-anchors every HUD label for the current viewport. The base game
 ## hard-coded 1280x720, which put the speedo off-screen on a phone.
+var _minimap_reserve := 0.0
+
+
 func layout_hud(vp: Vector2) -> void:
 	_hud_vp = vp
 	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	# The scale above follows the SHORT side of the screen, which is right for
+	# every HUD readout pinned to a corner. Full-width captions are different:
+	# a 20:9 phone is 1600 px wide at that height, and a 74 px * 2.2 title is
+	# wider than the screen, so "NITRO RUSH" rendered as "NITRO RUS" with the
+	# tagline running off the right edge. Captions get their own cap, measured
+	# against the width the text actually has to fit in.
+	var ws := clampf(vp.x / 1280.0, 0.5, 2.0)
+	var wide_s := minf(s, ws)
 	var pad := 24.0 * s
 	if speed_lbl != null:
 		speed_lbl.add_theme_font_size_override("font_size", int(34.0 * s))
-		speed_lbl.size = Vector2(220.0 * s, 46.0 * s)
+		var spd_w := 220.0 * s
+		speed_lbl.size = Vector2(spd_w, 46.0 * s)
 		speed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		speed_lbl.position = Vector2(vp.x - 220.0 * s - pad - 200.0 * s, vp.y - 62.0 * s - 12.0 * s)
+		# Bottom-right, but the minimap reserved 200*s to its right unconditionally,
+		# which on a portrait phone (720 wide, tall enough that s is 2.17) put the
+		# readout at x = -242: off the left edge entirely. Reserve the minimap's
+		# space only when there is room for it.
+		var reserve := 200.0 * s
+		var x := vp.x - spd_w - pad - reserve
+		if x < pad:
+			reserve = 0.0
+			x = maxf(pad, vp.x - spd_w - pad)
+		_minimap_reserve = reserve
+		speed_lbl.position = Vector2(x, vp.y - 62.0 * s - 12.0 * s)
 	if lap_lbl != null:
 		lap_lbl.add_theme_font_size_override("font_size", int(24.0 * s))
 		lap_lbl.position = Vector2(pad, vp.y - 56.0 * s)
@@ -3150,15 +3176,21 @@ func layout_hud(vp: Vector2) -> void:
 		time_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		time_lbl.size = Vector2(300.0 * s, 44.0 * s)
 		time_lbl.position = Vector2(vp.x * 0.5 - 150.0 * s, pad)
+	# Captions span the frame, so they must fit its width, not just its height.
 	if title_lbl != null:
-		title_lbl.add_theme_font_size_override("font_size", int(74.0 * s))
-		title_lbl.position.y = 140.0 * s
+		title_lbl.add_theme_font_size_override("font_size", int(74.0 * wide_s))
+		title_lbl.size = Vector2(vp.x, 120.0 * wide_s)
+		title_lbl.position = Vector2(0.0, 140.0 * wide_s)
 	if sub_lbl != null:
-		sub_lbl.add_theme_font_size_override("font_size", int(30.0 * s))
-		sub_lbl.position.y = 220.0 * s
+		sub_lbl.add_theme_font_size_override("font_size", int(30.0 * wide_s))
+		sub_lbl.size = Vector2(vp.x, 48.0 * wide_s)
+		sub_lbl.position = Vector2(0.0, 220.0 * wide_s)
 	if hint_lbl != null:
-		hint_lbl.add_theme_font_size_override("font_size", int(22.0 * s))
-		hint_lbl.position.y = 300.0 * s
+		hint_lbl.add_theme_font_size_override("font_size", int(22.0 * wide_s))
+		hint_lbl.size = Vector2(vp.x, 40.0 * wide_s)
+		hint_lbl.position = Vector2(0.0, 300.0 * wide_s)
+		# a long tagline wraps instead of being cut by the screen edge
+		hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if flash_lbl != null:
 		flash_lbl.add_theme_font_size_override("font_size", int(34.0 * s))
 		# the drift readout owns the centre of the screen now, so the money

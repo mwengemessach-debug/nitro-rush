@@ -120,6 +120,20 @@ if [ "$WD_RC" != "0" ]; then
   exit 1
 fi
 echo "watchdog test passed"
+
+# Layout gate. Captions were scaled by screen height alone, so on a 20:9 phone
+# "NITRO RUSH" was cut to "NITRO RUS" and the tagline ran off the edge; the
+# speed readout sat at x = -242 in portrait. Both are now measured against the
+# real viewport for six aspect ratios.
+set +e
+./godot --headless --path . tools/layout_test.tscn 2>&1 | tail -8
+LAY_RC=${PIPESTATUS[0]}
+set -e
+if [ "$LAY_RC" != "0" ]; then
+  echo "!!! LAYOUT TEST FAILED (rc=$LAY_RC) - HUD does not fit the screen"
+  exit 1
+fi
+echo "layout test passed"
 ./godot --headless --import . > import.log 2>&1 || true
 ./godot --headless --import . >> import.log 2>&1 || true
 mkdir -p builds
