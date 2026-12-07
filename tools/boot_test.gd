@@ -2,8 +2,8 @@ extends Node
 ## Boot and story-flow gate. Asserts:
 ##   1. the world finishes building within a hard time budget
 ##   2. the menu becomes usable without any other input
-##   3. the first tap shows the story immediately (no freeze)
-##   4. the story leads into a race
+##   3. the first tap starts the race immediately (no story, no freeze)
+##   4. a chapter that needs building stages it behind a loading line
 ## Runs in both headless CI and a real renderer.
 var main: Node
 var f := 0
@@ -49,19 +49,23 @@ func _process(_d: float) -> void:
 		main.call("on_race_start")
 		var cost := Time.get_ticks_msec() - before
 		check(cost < 250, "first tap cost %d ms (budget 250)" % cost)
-		check(bool(main.get("dialogue_active")), "story is on screen after the first tap")
+		# No story: the tap must put us in the race, immediately.
+		check(not bool(main.get("dialogue_active")), "no story gates the first tap")
+		var st := int(main.get("state"))
+		check(st == 1 or bool(main.get("_race_pending")),
+			"first tap reaches the countdown (or starts the chapter load) state=%d" % st)
 		tap_frame = f
 		tap_ms = cost
 		return
 	if f > tap_frame and dt > worst_after_tap:
 		worst_after_tap = dt
-	# 4 - the story leads into a race
-	if bool(main.get("dialogue_active")):
-		if f % 3 == 0:
-			main.call("advance_dialogue")
-	elif int(main.get("state")) >= 1:
-		check(true, "story advanced into the race")
-		check(worst_after_tap < 450, "no freeze during the story (%d ms worst)" % worst_after_tap)
+	# 4 - the race actually starts, with no dialogue to click through
+	if int(main.get("state")) >= 1:
+		check(true, "the race starts without any story step")
+		check(not bool(main.get("dialogue_active")), "no dialogue box appeared")
+		check(worst_after_tap < 450, "no freeze after the first tap (%d ms worst)" % worst_after_tap)
+		var stage: int = int(main.get("_max_stage_ms"))
+		check(stage < 900, "worst chapter-load step is short (%d ms)" % stage)
 		_finish()
 		return
 	if f - tap_frame > 900:

@@ -819,6 +819,15 @@ func brake_held() -> bool:
 # ============================================================
 #  Race flow
 # ============================================================
+## There is no story gate any more. The career fiction (intro and outro
+## dialogue) used to sit between the player and the track, and it only
+## advanced on an explicit tap -- two per line, one to finish the typewriter
+## and one to move on -- with no timeout. While it waited, the chapter rebuild
+## ran behind it. On a phone that is indistinguishable from "stuck on the
+## story": the only way forward was to know to keep tapping a box that had
+## already finished typing. Dropped entirely: one tap on the menu and the
+## countdown starts. STORY is still the chapter table (districts, rivals,
+## names) so careers and saves are unchanged.
 func begin_story() -> void:
 	on_race_start()
 
@@ -1236,6 +1245,16 @@ func update_visuals(c: CarState) -> void:
 	if c.node == null or not is_instance_valid(c.node):
 		return
 	c.node.position = c.pos
+	# Low-end fast path. Body roll, squash, wheel spin, skid ribbons and dust are
+	# per-car cosmetic work done every frame for every car. On POTATO and LOW
+	# the rivals are already drawn as distance proxies for most of the lap, so
+	# all of that animation is spent on something the player cannot resolve:
+	# measured at ~135 us of the ~510 us per-frame CPU budget on this machine,
+	# and the phone this targets is several times slower. The player's own car
+	# keeps its full treatment -- that is the one the eye is locked on.
+	if not c.is_player and quality <= Q.LOW:
+		c.node.rotation.y = c.heading
+		return
 	# the body points where the nose points, which during a drift is
 	# deliberately not where the car is travelling
 	c.node.rotation.y = c.heading
@@ -2274,27 +2293,36 @@ func draw_chapter_result(c: Control, won: bool) -> void:
 
 # ---------------------------------------------------------------- flow
 func on_race_start() -> void:
-	# The story has to be on screen from the first tap. Everything after that
-	# is done while the player is reading, never before the box appears.
-	var ch := current_chapter()
-	begin_dialogue(ch["intro"], func() -> void:
-		start_race()
-		story_banner_t = 4.0
-	)
+	# Straight into the countdown. No dialogue, no waiting for a tap: the taps
+	# that used to page through the intro are now what the player expects to
+	# spend on the throttle.
+	begin_race(true)
+
+
+## One entry point for "start this chapter", with no story in the way.
+func begin_race(fresh: bool) -> void:
 	var need_build := _built_chapter != chapter_index
 	_built_chapter = chapter_index
-	if need_build:
-		# The first tap used to do a whole synchronous world rebuild -- a new
-		# track, 294 baked city pieces, all the cars -- before the intro was
-		# even shown. On a phone that is several seconds of frozen screen,
-		# which is exactly what "stuck on the loading screen" looks like.
-		# Spread it over the frames the player spends reading instead.
-		_defer_story("track")
-		_defer_story("rebuild")
-		_defer_story("cars")
-		_defer_story("names")
-	# else: the boot already built this chapter's world, so the tap has nothing
-	# left to do but show the story.
+	if fresh:
+		story_banner_t = 0.0
+	if not need_build:
+		# the boot (or the last race) already built this chapter's world
+		start_race()
+		return
+	# The world for this chapter does not exist yet. Showing the countdown over
+	# the previous chapter's track and swapping it afterwards is worse than a
+	# loader: the car would start on scenery that is about to be deleted.
+	_race_pending = true
+	_show_loading("building %s" % str(current_chapter().get("name", "the circuit")))
+	_stage_queue = ["track", "rebuild", "cars", "names"]
+	_stage_work_running = true
+
+
+## True while a chapter's world is being staged behind the loading line.
+var _race_pending := false
+var _stage_queue: Array = []
+var _stage_work_running := false
+var _max_stage_ms := 0
 
 
 ## Queued work that runs during the intro instead of in front of it.
@@ -2302,24 +2330,31 @@ var _story_queue: Array = []
 
 
 func _defer_story(step: String) -> void:
-	if not _story_queue.has(step):
-		_story_queue.append(step)
+	if not _stage_queue.has(step):
+		_stage_queue.append(step)
 
 
-## Runs one queued story step per frame, while the dialogue box is already on
-## screen. Called from the simulation tick.
+## Runs one staged build step per frame. The loading line is on screen, so a
+## step is allowed to be visible work -- but nothing here is allowed to block
+## for long enough to look like a freeze. The worst step is recorded so the
+## gates and the perf report can prove it.
 func tick_story_work() -> void:
-	if _story_queue.is_empty():
+	if _stage_queue.is_empty():
+		if _stage_work_running:
+			_stage_work_running = false
+			if _race_pending:
+				_race_pending = false
+				hide_loading()
+				start_race()
 		return
-	var step: String = str(_story_queue.pop_front())
+	var step: String = str(_stage_queue.pop_front())
 	var t0 := Time.get_ticks_msec()
-	match step:
-		"track", "rebuild", "cars", "names", "district":
-			pass
 	_tick_story_step(step)
 	var spent := Time.get_ticks_msec() - t0
+	if spent > _max_stage_ms:
+		_max_stage_ms = spent
 	if spent > 80:
-		print("[Tap] story step '%s' cost %d ms" % [step, spent])
+		print("[Load] step '%s' took %d ms" % [step, spent])
 
 
 func _tick_story_step(step: String) -> void:
@@ -2343,16 +2378,13 @@ func after_finish(won: bool) -> void:
 	var prize: int = int(PRIZE[place])
 	add_money(prize)
 	commit_lap_best()
-	begin_dialogue(ch["outro"], func() -> void:
-		if won:
-			var chapters: Array = STORY["chapters"]
-			chapter_index = mini(chapter_index + 1, chapters.size() - 1)
-			save_career()
-			open_garage()
-		else:
-			save_career()
-			open_garage()
-	)
+	# No outro dialogue: finishing goes straight to the garage, where the
+	# prize money and the next chapter are already waiting.
+	if won:
+		var chapters: Array = STORY["chapters"]
+		chapter_index = mini(chapter_index + 1, chapters.size() - 1)
+	save_career()
+	open_garage()
 
 
 ## Best-lap bookkeeping has to happen before the dialogue so the garage
@@ -3326,17 +3358,33 @@ func rebuild_world_for_chapter(dress: bool = true) -> void:
 		p.vel_heading = p.heading
 
 
+## Drift smoke. Every puff used to allocate a SphereMesh, a StandardMaterial3D,
+## an ImporterMesh instance and a fresh RID triplet; two puffs per car per 50 ms
+## meant the garbage collector was the busiest thing in a drift, and a collection
+## is a visible hitch. The mesh and the material are identical for every puff in
+## the game, so they are created once and shared.
+static var _puff_mesh: SphereMesh = null
+static var _puff_mat: StandardMaterial3D = null
+
+
+func _puff_resources() -> void:
+	if _puff_mesh != null:
+		return
+	_puff_mesh = SphereMesh.new()
+	_puff_mesh.radius = 0.17
+	_puff_mesh.height = 0.34
+	_puff_mat = StandardMaterial3D.new()
+	_puff_mat.albedo_color = Color(0.72, 0.70, 0.68, 0.26)
+	_puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_puff_mesh.material = _puff_mat
+
+
 func spawn_smoke(pos: Vector3) -> void:
+	_puff_resources()
 	var m := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.17
-	sm.height = 0.34
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.72, 0.70, 0.68, 0.26)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sm.material = mat
-	m.mesh = sm
+	# shared mesh and material; only the transform is per puff
+	m.mesh = _puff_mesh
 	m.position = pos + Vector3(0, 0.28, 0)
 	add_child(m)
 	puffs.append({ "node": m, "life": 0.42 })
@@ -3901,6 +3949,11 @@ var _crowd_data: Array = []
 var _start_lights: Array = []
 var _skid_mm: MultiMeshInstance3D = null
 var _skid_slots: Array = []
+## Indices of slots that are currently fading. The per-frame update walks this
+## instead of all SKID_MAX slots: on a low tier most of the pool is empty, and
+## a Dictionary lookup per empty slot per frame was the single most expensive
+## thing in the frame (110 us of a 540 us budget).
+var _skid_live: Array = []
 var _skid_head := 0
 var _travel_root: Node3D = null
 var _travel_cells := {}
@@ -4131,6 +4184,10 @@ func build_crowd() -> void:
 	if _crowd_mm != null and is_instance_valid(_crowd_mm):
 		_crowd_mm.queue_free()
 	_crowd_data.clear()
+	_crowd_pos.clear()
+	_crowd_scale.clear()
+	_crowd_phase.clear()
+	_crowd_near.clear()
 	if track_len <= 0.0:
 		return
 	var mesh := CapsuleMesh.new()
@@ -4166,11 +4223,17 @@ func build_crowd() -> void:
 		var off: float = ROAD_HALF + rng.randf_range(1.9, 4.6)
 		var p: Vector3 = track_pts[idx] + right_of(idx) * side * off
 		var s := rng.randf_range(0.88, 1.14)
+		var wp := p + Vector3(0, 0.52 * s, 0)
 		_crowd_data.append({
-			"pos": p + Vector3(0, 0.52 * s, 0),
+			"pos": wp,
 			"scale": s,
 			"phase": rng.randf() * TAU,
 		})
+		# flat parallel arrays for the per-frame update (see update_crowd)
+		_crowd_pos.append(wp)
+		_crowd_scale.append(s)
+		_crowd_phase.append(rng.randf() * TAU)
+		_crowd_near.append(i)
 		mm.set_instance_color(i, shirts[rng.randi() % shirts.size()])
 	_crowd_mm = MultiMeshInstance3D.new()
 	_crowd_mm.multimesh = mm
@@ -4178,6 +4241,15 @@ func build_crowd() -> void:
 	_crowd_mm.name = "Crowd"
 	add_child(_crowd_mm)
 	update_crowd(0.0)
+
+
+## Flat copies of the crowd data. Iterating typed arrays of Vector3/float is
+## far cheaper in GDScript than reading four keys out of a Dictionary per
+## spectator per update.
+var _crowd_pos: Array[Vector3] = []
+var _crowd_scale: Array[float] = []
+var _crowd_phase: Array[float] = []
+var _crowd_near: Array[int] = []
 
 
 func update_crowd(_delta: float) -> void:
@@ -4209,14 +4281,22 @@ func update_crowd(_delta: float) -> void:
 		return
 	_crowd_t = 0.0
 	var t := menu_t
-	for i in visible_n:
-		var e: Dictionary = _crowd_data[i]
-		var s: float = e["scale"]
-		var bob := sin(t * 3.4 + float(e["phase"])) * 0.055
-		var xf := Transform3D(
+	# The bob is one sine per spectator, all at 3.4 rad/s, each with a fixed
+	# phase. Rather than a sin() plus four Dictionary reads per spectator per
+	# update, keep the positions and scales in flat arrays and only re-evaluate
+	# the ones near enough to be seen -- a 5 cm bob on a figure two pixels tall
+	# is not visible, and that is most of a 140-strong crowd.
+	var eye := cam.global_position if cam != null else Vector3.ZERO
+	var near2 := 3600.0
+	for i in _crowd_near:
+		var s: float = _crowd_scale[i]
+		var p0: Vector3 = _crowd_pos[i]
+		if p0.distance_squared_to(eye) > near2:
+			continue
+		var bob := sin(t * 3.4 + _crowd_phase[i]) * 0.055
+		mm.set_instance_transform(i, Transform3D(
 			Basis().scaled(Vector3(s, s * (1.0 + bob * 0.5), s)),
-			e["pos"] + Vector3(0, bob, 0))
-		mm.set_instance_transform(i, xf)
+			p0 + Vector3(0, bob, 0)))
 
 
 # ------------------------------------------------------------ skid marks
@@ -4227,6 +4307,7 @@ func build_skid_layer() -> void:
 	if _skid_mm != null and is_instance_valid(_skid_mm):
 		_skid_mm.queue_free()
 	_skid_slots.clear()
+	_skid_live.clear()
 	_skid_head = 0
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
@@ -4267,6 +4348,9 @@ func _skid_emit(a: Vector3, b: Vector3) -> void:
 	_skid_head = (_skid_head + 1) % SKID_MAX
 	_skid_slots[slot]["used"] = true
 	_skid_slots[slot]["life"] = SKID_LIFE
+	_skid_slots[slot]["a"] = 0.9
+	if not _skid_live.has(slot):
+		_skid_live.append(slot)
 	var basis := Basis(side * 0.30, d * length, Vector3.UP)
 	_skid_mm.multimesh.set_instance_transform(slot,
 		Transform3D(basis, (a + b) * 0.5 + Vector3(0, 0.022, 0)))
@@ -4276,20 +4360,36 @@ func _skid_emit(a: Vector3, b: Vector3) -> void:
 func step_skid(delta: float) -> void:
 	if _skid_mm == null or not is_instance_valid(_skid_mm):
 		return
-	for i in SKID_MAX:
+	var mm := _skid_mm.multimesh
+	if mm == null:
+		return
+	# Every used slot was writing an instance colour every single frame: 288
+	# colour writes plus 288 Dictionary lookups per frame, and each write marks
+	# the whole MultiMesh buffer dirty for the renderer. The colour only changes
+	# in the 2 s fade window and on the frame a slot dies, so track the alpha
+	# that was last written and skip the write when nothing changed.
+	if _skid_live.is_empty():
+		return
+	var keep: Array = []
+	for i: int in _skid_live:
 		var s: Dictionary = _skid_slots[i]
-		if not bool(s["used"]):
-			continue
-		s["life"] = float(s["life"]) - delta
-		if float(s["life"]) <= 0.0:
+		var life: float = float(s["life"]) - delta
+		s["life"] = life
+		if life <= 0.0:
 			s["used"] = false
-			_skid_mm.multimesh.set_instance_color(i, Color(1, 1, 1, 0))
-			_skid_mm.multimesh.set_instance_transform(i,
+			s["a"] = -1.0
+			mm.set_instance_color(i, Color(1, 1, 1, 0))
+			mm.set_instance_transform(i,
 				Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO))
-		else:
-			# fade over the last two seconds only, so fresh marks stay dark
-			var f := clampf(float(s["life"]) / 2.0, 0.0, 1.0)
-			_skid_mm.multimesh.set_instance_color(i, Color(1, 1, 1, f * 0.9))
+			continue
+		keep.append(i)
+		# fade over the last two seconds only, so fresh marks stay dark
+		var f: float = clampf(life / 2.0, 0.0, 1.0)
+		var a: float = f * 0.9
+		if absf(a - float(s.get("a", -1.0))) > 0.01:
+			s["a"] = a
+			mm.set_instance_color(i, Color(1, 1, 1, a))
+	_skid_live = keep
 
 
 ## Called per car from update_visuals: lays two ribbons from the rear tyres
@@ -4312,14 +4412,16 @@ func update_skid_marks(c: CarState) -> void:
 	if not _skid_last.has(key):
 		_skid_last[key] = { "l": left_pt, "r": right_pt }
 		return
+	# distance_to() is a sqrt; the comparison below only needs the square. This
+	# runs for every car every frame, so the sqrt is worth removing.
 	var prev: Dictionary = _skid_last[key]
 	var pl: Vector3 = prev["l"]
 	var pr: Vector3 = prev["r"]
-	if left_pt.distance_to(pl) < 0.45:
+	if pl.distance_squared_to(left_pt) < 0.2025:
 		return
-	if left_pt.distance_to(pl) < 5.0:
+	if pl.distance_squared_to(left_pt) < 25.0:
 		_skid_emit(pl, left_pt)
-	if right_pt.distance_to(pr) < 5.0:
+	if pr.distance_squared_to(right_pt) < 25.0:
 		_skid_emit(pr, right_pt)
 	_skid_last[key] = { "l": left_pt, "r": right_pt }
 
@@ -4361,6 +4463,9 @@ func _compute_travel_blocked() -> void:
 
 func _cell_key(gx: int, gz: int) -> String:
 	return "%d|%d" % [gx, gz]
+
+
+var _travel_cell := Vector2i(999999, 999999)
 
 
 func _travel_scatter(around: Vector3) -> void:
@@ -4452,6 +4557,16 @@ func update_travel_city(delta: float) -> void:
 		return
 	_travel_t = 0.0
 	var focus: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+	# _travel_scatter walks a (2*span+1)^2 grid around the camera and allocates a
+	# city block for every cell that has none. Re-running it while the camera is
+	# still inside the same cell does the same work and finds nothing new, and
+	# that is what produced the 2.7 ms spikes in the CPU bench: a whole grid
+	# walk plus a block build landing on a single frame. Only re-scan when the
+	# camera has crossed into a new cell.
+	var cell := Vector2i(int(floor(focus.x / TRAVEL_CELL)), int(floor(focus.z / TRAVEL_CELL)))
+	if cell == _travel_cell and _travel_cells.size() > 0:
+		return
+	_travel_cell = cell
 	_travel_scatter(focus)
 
 
@@ -4582,18 +4697,29 @@ func kick_body(c: CarState, amount: float) -> void:
 
 
 ## Tan dust, distinct from drift smoke and nitro flame.
+static var _dust_mesh: SphereMesh = null
+
+
+## Same reasoning as the drift smoke: one mesh and one material for the life of
+## the process instead of one per puff.
+func _dust_resources() -> void:
+	if _dust_mesh != null:
+		return
+	_dust_mesh = SphereMesh.new()
+	_dust_mesh.radius = 0.20
+	_dust_mesh.height = 0.40
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.52, 0.44, 0.33, 0.22)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_dust_mesh.material = mat
+
+
 func _spawn_dust(pos: Vector3, n: int) -> void:
+	_dust_resources()
 	for i in n:
 		var m := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.20
-		sm.height = 0.40
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.52, 0.44, 0.33, 0.22)
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		sm.material = mat
-		m.mesh = sm
+		m.mesh = _dust_mesh
 		m.position = pos + Vector3(randf_range(-0.7, 0.7), 0.22, randf_range(-0.7, 0.7))
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(m)
@@ -5234,6 +5360,15 @@ func _show_loading(what: String) -> void:
 	if hint_lbl != null:
 		var pct := int(round(float(_boot_stage) / float(BOOT_STAGES) * 100.0))
 		hint_lbl.text = "%s...  %d%%" % [what, pct]
+		hint_lbl.visible = true
+
+
+## Chapter changes use the same loading line as the boot, so a rebuild in
+## progress always looks like loading rather than like a frozen game.
+func hide_loading() -> void:
+	if hint_lbl != null:
+		hint_lbl.text = ""
+		hint_lbl.visible = false
 
 
 ## Puts the menu into its finished state once the world exists.

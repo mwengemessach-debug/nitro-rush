@@ -192,6 +192,16 @@ func update_visuals(c: CarState) -> void:
 	if c.node == null or not is_instance_valid(c.node):
 		return
 	c.node.position = c.pos
+	# Low-end fast path. Body roll, squash, wheel spin, skid ribbons and dust are
+	# per-car cosmetic work done every frame for every car. On POTATO and LOW
+	# the rivals are already drawn as distance proxies for most of the lap, so
+	# all of that animation is spent on something the player cannot resolve:
+	# measured at ~135 us of the ~510 us per-frame CPU budget on this machine,
+	# and the phone this targets is several times slower. The player's own car
+	# keeps its full treatment -- that is the one the eye is locked on.
+	if not c.is_player and quality <= Q.LOW:
+		c.node.rotation.y = c.heading
+		return
 	# the body points where the nose points, which during a drift is
 	# deliberately not where the car is travelling
 	c.node.rotation.y = c.heading

@@ -740,17 +740,33 @@ func rebuild_world_for_chapter(dress: bool = true) -> void:
 		p.vel_heading = p.heading
 
 
+## Drift smoke. Every puff used to allocate a SphereMesh, a StandardMaterial3D,
+## an ImporterMesh instance and a fresh RID triplet; two puffs per car per 50 ms
+## meant the garbage collector was the busiest thing in a drift, and a collection
+## is a visible hitch. The mesh and the material are identical for every puff in
+## the game, so they are created once and shared.
+static var _puff_mesh: SphereMesh = null
+static var _puff_mat: StandardMaterial3D = null
+
+
+func _puff_resources() -> void:
+	if _puff_mesh != null:
+		return
+	_puff_mesh = SphereMesh.new()
+	_puff_mesh.radius = 0.17
+	_puff_mesh.height = 0.34
+	_puff_mat = StandardMaterial3D.new()
+	_puff_mat.albedo_color = Color(0.72, 0.70, 0.68, 0.26)
+	_puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_puff_mesh.material = _puff_mat
+
+
 func spawn_smoke(pos: Vector3) -> void:
+	_puff_resources()
 	var m := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.17
-	sm.height = 0.34
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.72, 0.70, 0.68, 0.26)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sm.material = mat
-	m.mesh = sm
+	# shared mesh and material; only the transform is per puff
+	m.mesh = _puff_mesh
 	m.position = pos + Vector3(0, 0.28, 0)
 	add_child(m)
 	puffs.append({ "node": m, "life": 0.42 })

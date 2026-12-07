@@ -249,27 +249,36 @@ func draw_chapter_result(c: Control, won: bool) -> void:
 
 # ---------------------------------------------------------------- flow
 func on_race_start() -> void:
-	# The story has to be on screen from the first tap. Everything after that
-	# is done while the player is reading, never before the box appears.
-	var ch := current_chapter()
-	begin_dialogue(ch["intro"], func() -> void:
-		start_race()
-		story_banner_t = 4.0
-	)
+	# Straight into the countdown. No dialogue, no waiting for a tap: the taps
+	# that used to page through the intro are now what the player expects to
+	# spend on the throttle.
+	begin_race(true)
+
+
+## One entry point for "start this chapter", with no story in the way.
+func begin_race(fresh: bool) -> void:
 	var need_build := _built_chapter != chapter_index
 	_built_chapter = chapter_index
-	if need_build:
-		# The first tap used to do a whole synchronous world rebuild -- a new
-		# track, 294 baked city pieces, all the cars -- before the intro was
-		# even shown. On a phone that is several seconds of frozen screen,
-		# which is exactly what "stuck on the loading screen" looks like.
-		# Spread it over the frames the player spends reading instead.
-		_defer_story("track")
-		_defer_story("rebuild")
-		_defer_story("cars")
-		_defer_story("names")
-	# else: the boot already built this chapter's world, so the tap has nothing
-	# left to do but show the story.
+	if fresh:
+		story_banner_t = 0.0
+	if not need_build:
+		# the boot (or the last race) already built this chapter's world
+		start_race()
+		return
+	# The world for this chapter does not exist yet. Showing the countdown over
+	# the previous chapter's track and swapping it afterwards is worse than a
+	# loader: the car would start on scenery that is about to be deleted.
+	_race_pending = true
+	_show_loading("building %s" % str(current_chapter().get("name", "the circuit")))
+	_stage_queue = ["track", "rebuild", "cars", "names"]
+	_stage_work_running = true
+
+
+## True while a chapter's world is being staged behind the loading line.
+var _race_pending := false
+var _stage_queue: Array = []
+var _stage_work_running := false
+var _max_stage_ms := 0
 
 
 ## Queued work that runs during the intro instead of in front of it.
@@ -277,24 +286,31 @@ var _story_queue: Array = []
 
 
 func _defer_story(step: String) -> void:
-	if not _story_queue.has(step):
-		_story_queue.append(step)
+	if not _stage_queue.has(step):
+		_stage_queue.append(step)
 
 
-## Runs one queued story step per frame, while the dialogue box is already on
-## screen. Called from the simulation tick.
+## Runs one staged build step per frame. The loading line is on screen, so a
+## step is allowed to be visible work -- but nothing here is allowed to block
+## for long enough to look like a freeze. The worst step is recorded so the
+## gates and the perf report can prove it.
 func tick_story_work() -> void:
-	if _story_queue.is_empty():
+	if _stage_queue.is_empty():
+		if _stage_work_running:
+			_stage_work_running = false
+			if _race_pending:
+				_race_pending = false
+				hide_loading()
+				start_race()
 		return
-	var step: String = str(_story_queue.pop_front())
+	var step: String = str(_stage_queue.pop_front())
 	var t0 := Time.get_ticks_msec()
-	match step:
-		"track", "rebuild", "cars", "names", "district":
-			pass
 	_tick_story_step(step)
 	var spent := Time.get_ticks_msec() - t0
+	if spent > _max_stage_ms:
+		_max_stage_ms = spent
 	if spent > 80:
-		print("[Tap] story step '%s' cost %d ms" % [step, spent])
+		print("[Load] step '%s' took %d ms" % [step, spent])
 
 
 func _tick_story_step(step: String) -> void:
@@ -318,16 +334,13 @@ func after_finish(won: bool) -> void:
 	var prize: int = int(PRIZE[place])
 	add_money(prize)
 	commit_lap_best()
-	begin_dialogue(ch["outro"], func() -> void:
-		if won:
-			var chapters: Array = STORY["chapters"]
-			chapter_index = mini(chapter_index + 1, chapters.size() - 1)
-			save_career()
-			open_garage()
-		else:
-			save_career()
-			open_garage()
-	)
+	# No outro dialogue: finishing goes straight to the garage, where the
+	# prize money and the next chapter are already waiting.
+	if won:
+		var chapters: Array = STORY["chapters"]
+		chapter_index = mini(chapter_index + 1, chapters.size() - 1)
+	save_career()
+	open_garage()
 
 
 ## Best-lap bookkeeping has to happen before the dialogue so the garage

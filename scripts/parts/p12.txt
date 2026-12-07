@@ -23,6 +23,15 @@ func brake_held() -> bool:
 # ============================================================
 #  Race flow
 # ============================================================
+## There is no story gate any more. The career fiction (intro and outro
+## dialogue) used to sit between the player and the track, and it only
+## advanced on an explicit tap -- two per line, one to finish the typewriter
+## and one to move on -- with no timeout. While it waited, the chapter rebuild
+## ran behind it. On a phone that is indistinguishable from "stuck on the
+## story": the only way forward was to know to keep tapping a box that had
+## already finished typing. Dropped entirely: one tap on the menu and the
+## countdown starts. STORY is still the chapter table (districts, rivals,
+## names) so careers and saves are unchanged.
 func begin_story() -> void:
 	on_race_start()
 

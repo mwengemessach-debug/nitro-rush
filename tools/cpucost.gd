@@ -13,7 +13,13 @@ func _ready() -> void:
 	main.set("cloud_enabled", false)
 	add_child(main)
 	main.set("chapter_index", 0)
-	main.set("quality_lock", 2)
+	# tier 1 = LOW, what a weak phone detects; overridable for the comparison
+	var tier := 2
+	for a in OS.get_cmdline_user_args():
+		var arg := str(a)
+		if arg.begins_with("--tier="):
+			tier = int(arg.split("=")[1])
+	main.set("quality_lock", tier)
 
 func t() -> int:
 	return Time.get_ticks_usec()
@@ -57,6 +63,21 @@ func _process(delta: float) -> void:
 	timed("update_pickups", func() -> void: main.call("update_pickups", delta))
 	timed("step_skid", func() -> void: main.call("step_skid", delta))
 	timed("update_hud", func() -> void: main.call("update_hud"))
+	# the systems the bench did not measure: these are pure simulation cost
+	timed("step_player", func() -> void: main.call("step_player", p, delta))
+	timed("step_ai_x5", func() -> void:
+		for c in main.get("cars"):
+			if not c.is_player:
+				main.call("step_ai", c, delta))
+	timed("resolve_contacts", func() -> void: main.call("resolve_contacts", delta))
+	timed("update_visuals", func() -> void:
+		for c in main.get("cars"):
+			main.call("update_visuals", c))
+	timed("follow_camera", func() -> void: main.call("follow_camera", delta, false))
+	timed("update_travel_city", func() -> void: main.call("update_travel_city", delta))
+	timed("update_horizon", func() -> void: main.call("update_horizon"))
+	timed("update_drift_chain", func() -> void: main.call("update_drift_chain", p, delta))
+	timed("tick_ghost", func() -> void: main.call("tick_ghost", p, delta))
 	max_prog = maxf(max_prog, float(p.prog))
 
 	if f > 900:
