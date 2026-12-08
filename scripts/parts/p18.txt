@@ -83,6 +83,8 @@ func _dress_city_unbatched() -> void:
 			var near: float = maxf(float(plan["near"]), ROAD_HALF + 7.0)
 			var offset := randf_range(near, maxf(near + 1.0, float(plan["far"])))
 			var pos := base + right * offset * side
+			# same clearance as the batched path: half a building footprint
+			pos += right * side * 6.5
 
 			var packed: PackedScene = load(models[randi() % models.size()])
 			if packed == null:

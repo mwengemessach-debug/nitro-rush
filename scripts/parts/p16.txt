@@ -166,6 +166,8 @@ const DISTRICTS := {
 		"ambient": Color(0.50, 0.42, 0.46), "sun": Color(1.0, 0.78, 0.55), "sun_energy": 1.5,
 		"road": Color(0.20, 0.18, 0.17), "line_a": Color(0.10, 0.95, 0.88), "line_b": Color(1.0, 0.30, 0.72),
 		"width": 0.86, "elevation": 0.0, "blurb": "Ironworking quarter. Sparks, fumes, hot metal at six in the morning.",
+		# smelter haze: thick, low, and hot with dust
+		"fog": 0.0034, "haze": 0.0, "sun_pitch": -34.0, "sun_yaw": 28.0,
 	},
 	"owino": {
 		"id": "owino", "name": "OWINO", "region": "ST. BALIKUDDEMBE",
@@ -173,6 +175,7 @@ const DISTRICTS := {
 		"ambient": Color(0.55, 0.54, 0.55), "sun": Color(1.0, 0.97, 0.90), "sun_energy": 1.9,
 		"road": Color(0.24, 0.22, 0.21), "line_a": Color(1.0, 0.78, 0.15), "line_b": Color(0.95, 0.25, 0.20),
 		"width": 0.74, "elevation": 0.0, "blurb": "Six thousand stalls. The tightest street circuit in the city.",
+		"fog": 0.0030, "haze": 0.0, "sun_pitch": -58.0, "sun_yaw": 12.0,
 	},
 	"expressway": {
 		"id": "expressway", "name": "ENTEBBE EXPRESSWAY", "region": "KAMPALA - ENTEBBE",
@@ -180,6 +183,8 @@ const DISTRICTS := {
 		"ambient": Color(0.20, 0.24, 0.42), "sun": Color(0.62, 0.72, 1.0), "sun_energy": 0.55,
 		"road": Color(0.09, 0.10, 0.13), "line_a": Color(0.20, 0.55, 1.0), "line_b": Color(1.0, 0.20, 0.55),
 		"width": 1.15, "elevation": 0.0, "blurb": "The toll road to the airport. The lake is a rumour on your right.",
+		# open water at night: thin air, long sightlines, a low moon
+		"fog": 0.0011, "haze": 0.0, "sun_pitch": -12.0, "sun_yaw": 46.0,
 	},
 	"namboole": {
 		"id": "namboole", "name": "NAMBOOLE", "region": "KIRA - NAMBOOLE",
@@ -187,6 +192,7 @@ const DISTRICTS := {
 		"ambient": Color(0.44, 0.30, 0.46), "sun": Color(1.0, 0.62, 0.62), "sun_energy": 1.0,
 		"road": Color(0.16, 0.14, 0.17), "line_a": Color(0.55, 0.25, 0.95), "line_b": Color(1.0, 0.18, 0.55),
 		"width": 1.0, "elevation": 0.0, "blurb": "Mandela National Stadium's outer ring. Ekibina decides who is worth watching.",
+		"fog": 0.0022, "haze": 0.0, "sun_pitch": -30.0, "sun_yaw": 74.0,
 	},
 	"jinja": {
 		"id": "jinja", "name": "JINJA", "region": "EASTERN UGANDA",
@@ -194,6 +200,8 @@ const DISTRICTS := {
 		"ambient": Color(0.46, 0.34, 0.40), "sun": Color(1.0, 0.66, 0.32), "sun_energy": 1.15,
 		"road": Color(0.18, 0.16, 0.16), "line_a": Color(0.10, 0.85, 0.62), "line_b": Color(1.0, 0.48, 0.10),
 		"width": 0.92, "elevation": 3.0, "blurb": "The source of the Nile runs downhill fast. Sugar cane trucks own the daylight.",
+		# river valley: heavy warm air sitting in the bottom of the frame
+		"fog": 0.0042, "haze": 0.32, "sun_pitch": -18.0, "sun_yaw": 20.0,
 	},
 	"sipi": {
 		"id": "sipi", "name": "SIPI FALLS", "region": "MT. ELGON, MBALE",
@@ -201,6 +209,8 @@ const DISTRICTS := {
 		"ambient": Color(0.42, 0.50, 0.46), "sun": Color(0.92, 0.96, 0.86), "sun_energy": 1.3,
 		"road": Color(0.16, 0.17, 0.15), "line_a": Color(0.20, 0.80, 0.45), "line_b": Color(0.85, 0.95, 0.55),
 		"width": 0.84, "elevation": 26.0, "blurb": "Coffee terraces and cliff roads. Grip is a negotiation, not a guarantee.",
+		# mountain mist: the thickest air of the lot, cloud below the road
+		"fog": 0.0052, "haze": 0.55, "sun_pitch": -48.0, "sun_yaw": 8.0,
 	},
 	"nakawa": {
 		"id": "nakawa", "name": "NAKAWA CIRCUIT", "region": "NAKAWA, KAMPALA",
@@ -208,6 +218,7 @@ const DISTRICTS := {
 		"ambient": Color(0.18, 0.20, 0.32), "sun": Color(0.60, 0.66, 1.0), "sun_energy": 0.5,
 		"road": Color(0.08, 0.08, 0.10), "line_a": Color(1.0, 0.82, 0.10), "line_b": Color(0.90, 0.10, 0.15),
 		"width": 1.05, "elevation": 0.0, "blurb": "A private circuit behind the industrial area. No marshals. No ambulance. No excuses.",
+		"fog": 0.0018, "haze": 0.0, "sun_pitch": -26.0, "sun_yaw": 58.0,
 	},
 }
 

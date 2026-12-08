@@ -573,8 +573,39 @@ func _travel_scatter(around: Vector3) -> void:
 		_travel_cells.erase(key)
 
 
+## How tall this cell is allowed to build. Distance from the origin is a proxy
+## for distance from the circuit (the loop is centred on it), so the core of the
+## city is towers and the edge is low sprawl: one silhouette that falls away to
+## the horizon instead of a plateau of identical blocks at the same height.
+func skyline_height_scale(gx: int, gz: int) -> float:
+	var base := Vector3((float(gx) + 0.5) * TRAVEL_CELL, 0.0, (float(gz) + 0.5) * TRAVEL_CELL)
+	var r := Vector2(base.x, base.z).length()
+	# 0.42 downtown -> 1.0 edge; clamped so both ends are still plausible
+	return clampf(0.42 + r / 260.0, 0.42, 1.0)
+
+
+## One material per district, shared by every travel cell. Each cell used to
+## allocate its own StandardMaterial3D and BoxMesh, which leaks a shader variant
+## per cell into the batching and defeats the point of a MultiMesh.
+var _travel_mat_cache := {}
+var _travel_mesh: BoxMesh = null
+
+
+func travel_block_material(d: Dictionary) -> StandardMaterial3D:
+	var id := str(d.get("id", "katwe"))
+	if _travel_mat_cache.has(id):
+		return _travel_mat_cache[id]
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.78
+	mat.metallic = 0.12
+	_travel_mat_cache[id] = mat
+	return mat
+
+
 func _make_travel_cell(gx: int, gz: int, _key: String) -> Node3D:
 	var d := current_district()
+	var hscale := skyline_height_scale(gx, gz)
 	var rng := RandomNumberGenerator.new()
 	# deterministic per cell: the same block always looks the same, even after
 	# it has been recycled and rebuilt
@@ -583,14 +614,11 @@ func _make_travel_cell(gx: int, gz: int, _key: String) -> Node3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	var bx := BoxMesh.new()
-	bx.size = Vector3.ONE
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.78
-	mat.metallic = 0.12
-	bx.material = mat
-	mm.mesh = bx
+	if _travel_mesh == null:
+		_travel_mesh = BoxMesh.new()
+		_travel_mesh.size = Vector3.ONE
+	_travel_mesh.material = travel_block_material(d)
+	mm.mesh = _travel_mesh
 	mm.instance_count = per_cell
 	var base := Vector3((float(gx) + 0.5) * TRAVEL_CELL, 0.0, (float(gz) + 0.5) * TRAVEL_CELL)
 	# tint off the district so the skyline belongs to the place
@@ -601,6 +629,7 @@ func _make_travel_cell(gx: int, gz: int, _key: String) -> Node3D:
 		var dep := rng.randf_range(7.0, 15.0)
 		var tall := rng.randf() < 0.16
 		var h := rng.randf_range(22.0, 58.0) if tall else rng.randf_range(6.0, 24.0)
+		h *= hscale
 		var ox := rng.randf_range(-TRAVEL_CELL * 0.42, TRAVEL_CELL * 0.42)
 		var oz := rng.randf_range(-TRAVEL_CELL * 0.42, TRAVEL_CELL * 0.42)
 		var pos := Vector3(ox, h * 0.5, oz)
@@ -670,14 +699,38 @@ func grade_district() -> void:
 			env.adjustment_brightness = lerpf(1.04, 0.96, night)
 			env.adjustment_contrast = lerpf(1.14, 1.30, night)
 			env.adjustment_saturation = lerpf(1.22, 1.34, night)
-			env.fog_light_color = d["horizon"]
-			env.fog_density = lerpf(0.0014, 0.0026, night)
+			# Per-district air. One fog density for every circuit was the last
+			# thing still making the seven places look like the same street at
+			# different times of day: Katwe should be a smelter, Sipi a cloud,
+			# the expressway an open night with the lake in it.
+			var base_fog: float = float(d.get("fog", 0.0018))
+			env.fog_light_color = (d["horizon"] as Color).lerp(d["sky"] as Color, 0.22)
+			env.fog_density = base_fog * lerpf(1.0, 1.25, night)
 			env.fog_sky_affect = 0.30
+			# Aerial perspective: fog that starts near the camera is weather,
+			# fog that ramps in over the back half of the frame is distance.
+			env.fog_aerial_perspective = 0.55
+			env.fog_sun_scatter = 0.22
+			# height fog puts the haze in the river valleys and below the cliff
+			# roads instead of uniformly over the whole world
+			var haze: float = float(d.get("haze", 0.0))
+			if quality >= Q.LOW and haze > 0.01:
+				env.fog_height = 9.0
+				env.fog_height_density = haze * 0.35
+				env.fog_density = base_fog * 0.8
+			else:
+				env.fog_height = 0.0
+				env.fog_height_density = 0.0
 		elif child is DirectionalLight3D:
 			var sun := child as DirectionalLight3D
 			sun.light_color = d["sun"]
 			sun.light_energy = float(d["sun_energy"])
 			sun.shadow_enabled = true
+			# the sun angle is a district parameter: a golden-hour sun sits on
+			# the axle, a Katwe morning is high and hard, an expressway night is
+			# a low moon throwing long shadows across the tarmac
+			sun.rotation_degrees = Vector3(float(d.get("sun_pitch", -42.0)),
+				float(d.get("sun_yaw", 34.0)), 0.0)
 			sun.directional_shadow_max_distance = 140.0
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			# 0.03 was low enough to give the road self-shadow acne, which
@@ -1057,47 +1110,99 @@ func build_horizon_ring() -> void:
 	# the ridge is almost the colour of the haze, only a shade darker, so it
 	# reads as distance rather than as a wall
 	var haz: Color = (d["horizon"] as Color).lerp(d["sky"] as Color, 0.42)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var segs := 72
-	var radius := 620.0
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 31_337
-	var heights: Array = []
-	for i in segs + 1:
-		heights.append(rng.randf_range(12.0, 76.0))
-	# a second, closer and taller ridge behind the first gives the skyline depth
-	for layer in 2:
-		var r: float = radius * (1.0 + float(layer) * 0.42)
-		var lift: float = float(layer) * 22.0
-		var shade: float = 0.10 + float(layer) * 0.10
+	# Three ridges, not one. A single ring at a single radius is a curtain: it
+	# has no depth because every hill sits at the same distance and gets the
+	# same amount of fog. Separate noise per layer and separate radii mean the
+	# eye gets three planes of parallax, and the near one can carry pylons.
+	var layers := [
+		{ "r": 360.0, "h0": 20.0, "h1": 62.0, "shade": 0.30, "segs": 56, "base": -26.0, "seed": 8123 },
+		{ "r": 620.0, "h0": 24.0, "h1": 96.0, "shade": 0.18, "segs": 72, "base": -30.0, "seed": 31_337 },
+		{ "r": 860.0, "h0": 28.0, "h1": 130.0, "shade": 0.06, "segs": 72, "base": -34.0, "seed": 55_001 },
+	]
+	for L: Dictionary in layers:
+		var segs := int(L["segs"])
+		var radius: float = float(L["r"])
+		var rng := RandomNumberGenerator.new()
+		rng.seed = int(L["seed"])
+		# two octaves, so a ridge has a big shape and a ragged edge on top of it
+		var coarse: Array = []
+		var fine: Array = []
+		for i in segs + 1:
+			coarse.append(rng.randf_range(0.0, 1.0))
+			fine.append(rng.randf_range(0.0, 1.0))
+		var heights: Array = []
+		for i in segs + 1:
+			var c: float = float(coarse[i])
+			var f: float = float(fine[i % segs])
+			var t: float = c * 0.72 + f * 0.28
+			heights.append(lerpf(float(L["h0"]), float(L["h1"]), t))
+		var shade: float = float(L["shade"])
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		for i in segs:
 			var a0 := TAU * float(i) / float(segs)
 			var a1 := TAU * float(i + 1) / float(segs)
-			var h0: float = float(heights[i]) * (1.0 + float(layer) * 0.6) + lift
-			var h1: float = float(heights[i + 1]) * (1.0 + float(layer) * 0.6) + lift
-			var p0 := Vector3(cos(a0), 0.0, sin(a0)) * r
-			var p1 := Vector3(cos(a1), 0.0, sin(a1)) * r
+			var h0: float = float(heights[i])
+			var h1: float = float(heights[i + 1])
+			var p0 := Vector3(cos(a0), 0.0, sin(a0)) * radius
+			var p1 := Vector3(cos(a1), 0.0, sin(a1)) * radius
 			# lean the ridge tops inward so the silhouette is not a cylinder
 			var t0 := p0 * 0.968
 			var t1 := p1 * 0.968
-			st.set_color(haz.darkened(shade))
-			st.add_vertex(Vector3(p0.x, -30.0, p0.z))
-			st.add_vertex(Vector3(p1.x, -30.0, p1.z))
+			var col := haz.darkened(shade)
+			var base: float = float(L["base"])
+			st.set_color(col)
+			st.add_vertex(Vector3(p0.x, base, p0.z))
+			st.add_vertex(Vector3(p1.x, base, p1.z))
 			st.add_vertex(Vector3(t1.x, h1, t1.z))
-			st.set_color(haz.darkened(shade))
-			st.add_vertex(Vector3(p0.x, -30.0, p0.z))
+			st.set_color(col)
+			st.add_vertex(Vector3(p0.x, base, p0.z))
 			st.add_vertex(Vector3(t1.x, h1, t1.z))
 			st.add_vertex(Vector3(t0.x, h0, t0.z))
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	st.set_material(mat)
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_horizon_root.add_child(mi)
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		st.set_material(mat)
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_horizon_root.add_child(mi)
+	# Transmission pylons between the near ridge and the circuit. Kampala's
+	# skyline is a lattice of them and they are the one silhouette you can put
+	# against the sky for the price of two boxes; without them the horizon is
+	# scenery, with them it is a place.
+	if quality > Q.POTATO:
+		var pylon_mat := StandardMaterial3D.new()
+		pylon_mat.albedo_color = haz.darkened(0.46)
+		pylon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var rng2 := RandomNumberGenerator.new()
+		rng2.seed = 9_177
+		for i in 11:
+			var a := TAU * float(i) / 11.0 + rng2.randf_range(-0.10, 0.10)
+			var rr := rng2.randf_range(150.0, 250.0)
+			var at := Vector3(cos(a) * rr, 0.0, sin(a) * rr)
+			var mast := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.45
+			cm.bottom_radius = 1.5
+			cm.height = 30.0
+			cm.radial_segments = 4
+			cm.rings = 1
+			cm.material = pylon_mat
+			mast.mesh = cm
+			mast.position = at + Vector3(0, 15.0, 0)
+			mast.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_horizon_root.add_child(mast)
+			var arm := MeshInstance3D.new()
+			var am := BoxMesh.new()
+			am.size = Vector3(9.0, 0.55, 0.55)
+			am.material = pylon_mat
+			arm.mesh = am
+			arm.position = at + Vector3(0, 24.0, 0)
+			arm.rotation.y = -a
+			arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_horizon_root.add_child(arm)
 
 
 # ------------------------------------------------------------ night pass
@@ -2051,6 +2156,10 @@ func build_kit_instances() -> bool:
 			var pos := base + right * offset * side
 			var yaw := atan2(tangent.x, tangent.z)
 			var rot := yaw + (PI if side > 0.0 else 0.0) + randf_range(-0.3, 0.3)
+			# Clear the racing surface properly. A kit building is ~10 m wide
+			# after scaling, so a piece placed 7 m off the centreline hung over
+			# the tarmac: on the Sipi cliff road one filled half the frame.
+			pos += right * side * 6.5
 			var s := randf_range(3.8, 5.4)
 			var ci := int(d / track_len * float(CITY_CHUNKS)) % CITY_CHUNKS
 			if not buckets.has(ci):
