@@ -47,6 +47,7 @@ var touch_map := {}
 
 var cam: Camera3D = null
 var painter: Control = null
+var _hud_seq := 0
 var title_lbl: Label
 var sub_lbl: Label
 var hint_lbl: Label

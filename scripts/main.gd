@@ -47,6 +47,7 @@ var touch_map := {}
 
 var cam: Camera3D = null
 var painter: Control = null
+var _hud_seq := 0
 var title_lbl: Label
 var sub_lbl: Label
 var hint_lbl: Label
@@ -613,6 +614,14 @@ func make_label(text: String, size: int, color: Color) -> Label:
 	return l
 
 func build_hud() -> void:
+	# Every call has to start from an empty canvas. A second build (the watchdog
+	# can rebuild the interface, and so can the boot) used to leave the first
+	# set of labels in the tree: two full HUDs stacked, which on the device was
+	# the menu title and a stale loading caption sitting over a live race.
+	for c in get_children():
+		if c is Control:
+			c.queue_free()
+	_hud_seq += 1
 	painter = HUDPainter.new()
 	painter.set_anchors_preset(Control.PRESET_FULL_RECT)
 	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -624,6 +633,7 @@ func build_hud() -> void:
 	# ("bringing out the cars...") straight through the race HUD on a phone.
 	set_meta("painter_z", true)
 
+	var booting: bool = state == GState.MENU or state == GState.GARAGE
 	# A Label with no size clips its own text. These two used a CENTER_TOP
 	# anchor but never set width or alignment, which left them a zero-width
 	# rectangle: the boot screen was genuinely blank on a phone.
@@ -631,13 +641,17 @@ func build_hud() -> void:
 	title_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_lbl.position.y = 140
+	title_lbl.visible = booting
 	add_child(title_lbl)
 	sub_lbl = make_label("K A M P A L A", 30, Color(0.25, 0.95, 0.72))
 	sub_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub_lbl.position.y = 220
+	sub_lbl.visible = booting
 	add_child(sub_lbl)
-	hint_lbl = make_label(default_hint(), 22, Color(1, 1, 1, 0.80))
+	# a rebuilt HUD must never inherit a stale boot/loading caption
+	var hint_text := default_hint() if booting else ""
+	hint_lbl = make_label(hint_text, 22, Color(1, 1, 1, 0.80))
 	hint_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_lbl.position.y = 330
