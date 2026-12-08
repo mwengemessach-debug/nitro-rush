@@ -142,6 +142,15 @@ set +e
 ./godot --headless --path . tools/touch_test.tscn 2>&1 | tail -8
 TCH_RC=${PIPESTATUS[0]}
 ./godot --headless --path . tools/garage_test.tscn 2>&1 | tail -8
+# Mechanics gate: slipstream has to pay, a gate has to pay, and the ghost gap
+# has to be reported. All three are simulation-side, so this runs headless.
+./godot --headless --path . tools/mechanics_test.tscn 2>&1 | tail -10
+TEST_RC=${PIPESTATUS[0]}
+if [ "$TEST_RC" -ne 0 ]; then
+  echo "!!! MECHANICS TEST FAILED (rc=$TEST_RC) - refusing to publish"
+  exit 1
+fi
+echo "mechanics test passed"
 GAR_RC=${PIPESTATUS[0]}
 set -e
 if [ "$TCH_RC" != "0" ]; then

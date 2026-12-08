@@ -266,6 +266,53 @@ func tick_bursts(delta: float) -> void:
 	_bursts = keep
 
 
+# ------------------------------------------------------------ slipstream
+## Sit in a rival's wake and you get pulled along. This is the mechanic that
+## makes NFS overtakes feel earned: follow close, build a draft, then slingshot
+## past with a nitro top-up. It is also a real racing effect, not a gimmick --
+## the tow is worth roughly 8 km/h at full charge.
+var slip := 0.0
+var _slip_msg_cd := 0.0
+
+
+func tick_slipstream(delta: float) -> void:
+	if player == null or state != GState.RACE:
+		slip = maxf(0.0, slip - delta * 0.85)
+		return
+	_slip_msg_cd = maxf(0.0, _slip_msg_cd - delta)
+	var fwd := Vector3(sin(player.heading), 0.0, cos(player.heading))
+	var best := 0.0
+	for c in cars:
+		if c.is_player or c.finished:
+			continue
+		var rel: Vector3 = c.pos - player.pos
+		var ahead: float = rel.dot(fwd)
+		# must be in front, close, and roughly in line -- not off to one side
+		if ahead < 2.0 or ahead > 26.0:
+			continue
+		var side: float = absf(rel.dot(Vector3(fwd.z, 0.0, -fwd.x)))
+		var lane: float = clampf(1.0 - side / 3.4, 0.0, 1.0)
+		if lane <= 0.0:
+			continue
+		var gap: float = clampf(1.0 - (ahead - 2.0) / 24.0, 0.0, 1.0)
+		var q: float = lane * gap * clampf(player.speed / MAX_SPEED, 0.0, 1.0)
+		best = maxf(best, q)
+	if best > 0.12:
+		# charges fast up close, bleeds slower than it builds
+		slip = minf(1.0, slip + delta * (0.9 + best * 1.6))
+		if slip > 0.35 and _slip_msg_cd <= 0.0 and player.speed > MAX_SPEED * 0.6:
+			_slip_msg_cd = 4.5
+			flash("SLIPSTREAM", 0.9)
+	elif slip <= 0.0:
+		slip = 0.0
+	slip = maxf(0.0, slip - delta * 0.12)
+
+
+## How much extra top speed the draft is worth right now (m/s).
+func slip_bonus() -> float:
+	return slip * 2.4
+
+
 # ------------------------------------------------------------ near miss
 ## Threading past a rival at speed is the single most repeatable thrill in an
 ## arcade racer, and the base game said nothing when you did it. A near miss

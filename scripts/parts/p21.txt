@@ -282,6 +282,130 @@ func build_pickups() -> void:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_pickup_root.add_child(node)
 		pickups.append({ "node": node, "prog": cum[idx], "alive": true, "t": 0.0 })
+	build_boost_gates()
+
+
+# ------------------------------------------------------------ boost gates
+## Bright chevrons painted across the racing line in the fastest part of the
+## lap. Driving through one pays a chunk of nitro and a short shove, so taking
+## the right line is worth something even when the tank is full. This is the
+## cheapest sense of "the track is rewarding me" a racer can have.
+var boost_gates: Array = []
+var _gate_root: Node3D = null
+
+
+func build_boost_gates() -> void:
+	if _gate_root != null and is_instance_valid(_gate_root):
+		_gate_root.queue_free()
+	boost_gates.clear()
+	_gate_root = Node3D.new()
+	_gate_root.name = "BoostGates"
+	add_child(_gate_root)
+	if track_pts.size() < 16 or track_len < 200.0:
+		return
+	var quad := QuadMesh.new()
+	quad.size = Vector2(ROAD_HALF * 1.7, 1.5)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.55, 0.08, 0.55)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.45, 0.05)
+	mat.emission_energy_multiplier = 2.2
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	quad.material = mat
+	# Two vertical rails plus the chevron on the tarmac: a gate has to be legible
+	# from 200 m away or it is a free boost the player never sees coming. The
+	# rails are the silhouette, the chevron is the thing that reads once you are
+	# on top of it.
+	# Solid, saturated bars rather than alpha-blended ones: with bloom on, a
+	# translucent emissive slab washes out to pale beige and stops reading as a
+	# gate at all. Opaque and dimmer keeps the orange.
+	# Boxes, not quads: a quad is single-sided, so a post facing along the track
+	# is invisible from the one direction the player always arrives from.
+	var rail := BoxMesh.new()
+	rail.size = Vector3(0.8, 8.2, 0.6)
+	var rail_mat := StandardMaterial3D.new()
+	rail_mat.albedo_color = Color(1.0, 0.42, 0.06)
+	rail_mat.emission_enabled = true
+	rail_mat.emission = Color(1.0, 0.38, 0.04)
+	rail_mat.emission_energy_multiplier = 1.15
+	rail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rail.material = rail_mat
+	# the crossbar that turns two posts into an arch: the silhouette is what
+	# makes a gate visible over a crest or behind traffic
+	var bar := BoxMesh.new()
+	bar.size = Vector3(ROAD_HALF * 2.7 + 1.6, 1.15, 0.6)
+	bar.material = rail_mat
+	# spread the four gates round the lap but bias them onto straighter road, so
+	# driving through one is a decision rather than a reflex on a blind corner
+	var chosen: Array = []
+	for cand in 12:
+		var d := (float(cand) + 0.62) / 12.0 * track_len
+		var cidx := index_at_distance(d)
+		var ahead := index_at_distance(fposmod(d + 40.0, track_len))
+		var t0: Vector3 = track_tan[cidx]
+		var t1: Vector3 = track_tan[ahead]
+		if t0.dot(t1) < 0.86:
+			continue
+		var near := false
+		for c in chosen:
+			if absf(float(c) - d) < track_len * 0.12:
+				near = true
+		if near:
+			continue
+		chosen.append(d)
+		if chosen.size() >= 4:
+			break
+	for d in chosen:
+		var idx := index_at_distance(float(d))
+		var node := MeshInstance3D.new()
+		node.mesh = quad
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# laid flat on the road, angled across it like a chevron
+		node.position = track_pts[idx] + Vector3(0, 0.04, 0)
+		var tan: Vector3 = track_tan[idx]
+		var yaw := atan2(tan.x, tan.z)
+		node.rotation.y = yaw
+		node.rotation.x = -PI * 0.5
+		_gate_root.add_child(node)
+		# the two uprights, set just outside the lane
+		var side := Vector3(tan.z, 0.0, -tan.x).normalized()
+		for sgn in [-1.0, 1.0]:
+			var r := MeshInstance3D.new()
+			r.mesh = rail
+			r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			r.position = track_pts[idx] + side * sgn * ROAD_HALF * 1.35 + Vector3(0, 3.0, 0)
+			r.rotation.y = yaw
+			_gate_root.add_child(r)
+		var cap := MeshInstance3D.new()
+		cap.mesh = bar
+		cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cap.position = track_pts[idx] + Vector3(0, 7.2, 0)
+		cap.rotation.y = yaw
+		_gate_root.add_child(cap)
+		boost_gates.append({ "node": node, "prog": cum[idx], "cooldown": 0.0 })
+
+
+func tick_boost_gates(delta: float) -> void:
+	if boost_gates.is_empty() or player == null or state != GState.RACE:
+		return
+	for g in boost_gates:
+		var cd: float = float(g["cooldown"]) - delta
+		g["cooldown"] = maxf(0.0, cd)
+		var node: MeshInstance3D = g["node"]
+		if is_instance_valid(node):
+			# a slow pulse so the gates read as live rather than painted
+			node.transparency = 0.35 + 0.3 * (0.5 + 0.5 * sin(menu_t * 4.0))
+		if cd > 0.0:
+			continue
+		var gap: float = absf(wrapf(float(g["prog"]) - player.prog, -track_len * 0.5, track_len * 0.5))
+		if gap < 3.2:
+			g["cooldown"] = 4.0
+			player.nitro = minf(1.0, player.nitro + 0.28)
+			player.speed = minf(player.speed + 4.5, nitro_speed_of() + slip_bonus())
+			shake = maxf(shake, 0.14)
+			flash("BOOST", 0.55)
+			play_action("res://assets/sfx/nitro_burst.wav", -13.0, 1.15)
 
 
 func update_pickups(delta: float) -> void:

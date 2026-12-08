@@ -165,6 +165,9 @@ func orbit_camera_menu(delta: float) -> void:
 var _boost_vis := 0.0
 
 
+var _cam_seg := 0
+
+
 func follow_camera(delta: float, fixed: bool) -> void:
 	if cam_override:
 		return
@@ -202,6 +205,28 @@ func follow_camera(delta: float, fixed: bool) -> void:
 	var dir := Vector3(sin(player.vel_heading), 0.0, cos(player.vel_heading))
 	var want := player.pos + dir * -back + Vector3(0, lift, 0)
 	cam.position = cam.position.lerp(want, clamp(delta * 8.5, 0.0, 1.0))
+	# ---- keep the lens out of the scenery. The chase camera is allowed to swing
+	# wide, but when the car runs off the road it used to slide straight inside a
+	# building and the frame filled with a flat wall. Clamping the lateral offset
+	# from the road centre at the camera's own station is one distance compare.
+	if not fixed and n_pts > 16:
+		# walk back from the player's cached segment index instead of a binary
+		# search: the camera is only a few segments behind the car, so this is
+		# two or three compares rather than nine on every frame
+		var ci := clampi(_cam_seg, 0, n_pts - 1)
+		var want_d := maxf(0.0, player.prog - back)
+		var guard := 0
+		while guard < 24 and ci > 0 and cum[ci] > want_d:
+			ci -= 1
+			guard += 1
+		_cam_seg = ci
+		var cen: Vector3 = track_pts[ci]
+		var off := cam.position - cen
+		var lat := Vector3(off.x, 0.0, off.z)
+		var max_lat := ROAD_HALF + 5.0
+		if lat.length_squared() > max_lat * max_lat:
+			lat = lat.normalized() * max_lat
+			cam.position = cen + lat + Vector3(0.0, off.y, 0.0)
 	# look down the road the car is actually travelling, not where its nose points
 	var look := player.pos + dir * 11.0 + Vector3(0, 1.35, 0)
 	if shake > 0.01:

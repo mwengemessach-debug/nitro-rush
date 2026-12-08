@@ -1694,6 +1694,9 @@ var ghost: Node3D = null
 var ghost_trace: Array = []          # [t, angle, speed] per sample
 var ghost_t := 0.0
 var ghost_playing := false
+## Metres between you and your best lap: positive means it is ahead.
+var ghost_gap := 0.0
+var ghost_visible_gap := false
 var _ghost_rec := []                 # this lap's trace
 var _ghost_rec_t := 0.0
 var _ghost_sample := 0
@@ -1755,6 +1758,7 @@ func tick_ghost(p: CarState, delta: float) -> void:
 		i += 1
 	if i >= ghost_trace.size() - 1:
 		_set_ghost_visible(false)
+		ghost_visible_gap = false
 		return
 	var a: Array = ghost_trace[i]
 	var nxt: Array = ghost_trace[mini(i + 1, ghost_trace.size() - 1)]
@@ -1772,6 +1776,11 @@ func tick_ghost(p: CarState, delta: float) -> void:
 	_set_ghost_visible(prog > 0.0 and state != GState.MENU)
 	ghost.position = Vector3(track_pts[idx].x, track_pts[idx].y, track_pts[idx].z)
 	ghost.rotation.y = hd
+	# ---- the ghost as a rival, not scenery. How far ahead or behind your
+	# best lap you are right now: without a number this is a decoration, with
+	# one it is something to chase.
+	ghost_gap = wrapf(prog - p.prog, -track_len * 0.5, track_len * 0.5)
+	ghost_visible_gap = true
 
 
 func _ensure_ghost() -> void:

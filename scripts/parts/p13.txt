@@ -51,6 +51,8 @@ func _process(delta: float) -> void:
 		tick_ghost(player, delta)
 		tick_nitro_fx(delta)
 		tick_near_miss(delta)
+		tick_slipstream(delta)
+		tick_boost_gates(delta)
 		tick_bursts(delta)
 		for c in cars:
 			update_visuals(c)
@@ -170,9 +172,11 @@ func step_player(p: CarState, delta: float) -> void:
 			p.drift_time = 0.0
 	if not p.drifting and p.drift_score > 0.0:
 		p.drift_score = maxf(0.0, p.drift_score - DRIFT_DECAY * delta)
-	var target := top_speed()
+	var target := top_speed() + slip_bonus()
 	if boosting:
-		target = nitro_speed_of()
+		# a full draft plus a bottle is the slingshot: this is the moment the
+		# player remembers, so the tow stacks with the nitro rather than capping
+		target = nitro_speed_of() + slip_bonus() * 1.5
 		shake = max(shake, 0.25)
 	if brake_held():
 		p.speed = max(0.0, p.speed - 30.0 * delta)

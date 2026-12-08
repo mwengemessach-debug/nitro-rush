@@ -78,6 +78,8 @@ func _process(delta: float) -> void:
 	timed("update_horizon", func() -> void: main.call("update_horizon"))
 	timed("update_drift_chain", func() -> void: main.call("update_drift_chain", p, delta))
 	timed("tick_ghost", func() -> void: main.call("tick_ghost", p, delta))
+	timed("tick_slipstream", func() -> void: main.call("tick_slipstream", delta))
+	timed("tick_boost_gates", func() -> void: main.call("tick_boost_gates", delta))
 	max_prog = maxf(max_prog, float(p.prog))
 
 	if f > 900:

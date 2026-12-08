@@ -57,6 +57,8 @@ func hud_paint(c: Control) -> void:
 	draw_dialogue(c)
 	if state == GState.RACE or state == GState.COUNTDOWN or state == GState.FINISH:
 		draw_speed_vignette(c)
+		draw_ghost_gap(c)
+		draw_gate_marker(c)
 		draw_lens_wisps(c)
 		draw_speed_lines(c)
 		draw_minimap(c)

@@ -677,6 +677,8 @@ func hud_paint(c: Control) -> void:
 	draw_dialogue(c)
 	if state == GState.RACE or state == GState.COUNTDOWN or state == GState.FINISH:
 		draw_speed_vignette(c)
+		draw_ghost_gap(c)
+		draw_gate_marker(c)
 		draw_lens_wisps(c)
 		draw_speed_lines(c)
 		draw_minimap(c)
@@ -760,6 +762,92 @@ func draw_touch_buttons(c: Control) -> void:
 		c.draw_rect(r, col)
 		c.draw_rect(r, Color(1, 1, 1, 0.5), false, 2.0)
 		c.draw_string(ThemeDB.fallback_font, r.position + Vector2(12.0 * s, r.size.y * 0.5 + 10.0 * s), str(key), HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 24.0 * s, int(24.0 * s), Color(1, 1, 1, 0.9))
+
+## Next boost gate marker. A gate sitting on the road centre is only visible
+## from about 80 m, which at 200 km/h is a second and a half of warning -- not
+## a decision, a reflex. This puts a small orange pointer on the HUD edge when
+## the next gate is off-screen or round a bend, and a distance pill when it is
+## close. Nothing is drawn for a gate you can already see plainly.
+func draw_gate_marker(c: Control) -> void:
+	if player == null or state != GState.RACE or cam == null:
+		return
+	if boost_gates.is_empty():
+		return
+	var best: Variant = null
+	var best_gap := 1e20
+	for g in boost_gates:
+		var gap: float = float(g["prog"]) - player.prog
+		gap = wrapf(gap, -track_len * 0.5, track_len * 0.5)
+		if gap < 6.0 or gap > 190.0:
+			continue
+		if gap < best_gap:
+			best_gap = gap
+			best = g
+	if best == null:
+		return
+	var gn: MeshInstance3D = best["node"]
+	if gn == null or not is_instance_valid(gn):
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var sc := vp.y / 720.0
+	var world: Vector3 = gn.global_position + Vector3(0.0, 2.2, 0.0)
+	var behind := cam.is_position_behind(world)
+	var sp := cam.unproject_position(world)
+	var margin := 90.0 * sc
+	var on_screen := not behind and sp.x > margin and sp.x < vp.x - margin and sp.y > margin and sp.y < vp.y - margin
+	var col := Color(1.0, 0.80, 0.38)
+	if on_screen:
+		# already readable in the world: a small dark-backed distance tag under
+		# it. Bare orange text on an orange sky at this size disappears.
+		_pill_text(c, sp + Vector2(0.0, 26.0 * sc), "%d m" % int(best_gap), int(15.0 * sc), col)
+		return
+	# clamp the pointer to the frame and point it the way you have to look
+	var mid := vp * 0.5
+	var dir := (sp - mid)
+	if behind:
+		dir = Vector2(0.0, 1.0)
+	if dir.length_squared() < 1.0:
+		dir = Vector2(0.0, 1.0)
+	dir = dir.normalized()
+	var lim := Vector2(vp.x * 0.5 - margin, vp.y * 0.5 - margin)
+	var t_scale: float = minf(lim.x / maxf(absf(dir.x), 0.001), lim.y / maxf(absf(dir.y), 0.001))
+	var at: Vector2 = mid + dir * t_scale
+	var ang := dir.angle()
+	var r := 13.0 * sc
+	for i in 3:
+		var a: float = ang + TAU / 3.0 * float(i)
+		c.draw_circle(at + Vector2(cos(a), sin(a)) * r * 0.42, r * 0.42, col)
+	_pill_text(c, at + Vector2(0.0, 34.0 * sc), "BOOST %d m" % int(best_gap), int(15.0 * sc), col)
+
+
+## Small centred label on a dark backing. The HUD sits over a sky that is
+## almost the same hue as the boost orange, so shared-glyph contrast is the
+## difference between a marker and a smudge.
+func _pill_text(c: Control, at: Vector2, txt: String, size: int, col: Color) -> void:
+	var font := ThemeDB.fallback_font
+	var w: float = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var h := float(size) * 1.25
+	var box := Rect2(at + Vector2(-w * 0.5 - 7.0, -h * 0.78), Vector2(w + 14.0, h + 4.0))
+	c.draw_rect(box, Color(0.05, 0.03, 0.02, 0.55))
+	c.draw_string(font, at + Vector2(-w * 0.5, 0.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+
+## "BEST LAP  +12 m": the gap to your own best lap, in metres -- the unit a
+## driver can actually act on. Positive means the ghost is ahead of you.
+func draw_ghost_gap(c: Control) -> void:
+	if not ghost_visible_gap or player == null or state != GState.RACE:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := vp.y / 720.0
+	var txt := "BEST LAP  %+.0f m" % ghost_gap
+	var col := Color(1.0, 0.45, 0.40) if ghost_gap > 0.0 else Color(0.45, 1.0, 0.55)
+	# left edge, under the position readout: the top centre line is the lap
+	# timer and putting this above it made the two collide the moment a lap ran
+	var font := ThemeDB.fallback_font
+	var w: float = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, int(16.0 * s)).x
+	c.draw_rect(Rect2(20.0 * s, 72.0 * s, w + 14.0 * s, 22.0 * s), Color(0.05, 0.03, 0.02, 0.5))
+	c.draw_string(font, Vector2(27.0 * s, 88.0 * s), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, int(16.0 * s), col)
+
 
 func draw_nitro_meter(c: Control, p: CarState) -> void:
 	var vp: Vector2 = c.get_viewport_rect().size
@@ -976,6 +1064,8 @@ func _process(delta: float) -> void:
 		tick_ghost(player, delta)
 		tick_nitro_fx(delta)
 		tick_near_miss(delta)
+		tick_slipstream(delta)
+		tick_boost_gates(delta)
 		tick_bursts(delta)
 		for c in cars:
 			update_visuals(c)
@@ -1095,9 +1185,11 @@ func step_player(p: CarState, delta: float) -> void:
 			p.drift_time = 0.0
 	if not p.drifting and p.drift_score > 0.0:
 		p.drift_score = maxf(0.0, p.drift_score - DRIFT_DECAY * delta)
-	var target := top_speed()
+	var target := top_speed() + slip_bonus()
 	if boosting:
-		target = nitro_speed_of()
+		# a full draft plus a bottle is the slingshot: this is the moment the
+		# player remembers, so the tow stacks with the nitro rather than capping
+		target = nitro_speed_of() + slip_bonus() * 1.5
 		shake = max(shake, 0.25)
 	if brake_held():
 		p.speed = max(0.0, p.speed - 30.0 * delta)
@@ -1286,6 +1378,9 @@ func orbit_camera_menu(delta: float) -> void:
 var _boost_vis := 0.0
 
 
+var _cam_seg := 0
+
+
 func follow_camera(delta: float, fixed: bool) -> void:
 	if cam_override:
 		return
@@ -1323,6 +1418,28 @@ func follow_camera(delta: float, fixed: bool) -> void:
 	var dir := Vector3(sin(player.vel_heading), 0.0, cos(player.vel_heading))
 	var want := player.pos + dir * -back + Vector3(0, lift, 0)
 	cam.position = cam.position.lerp(want, clamp(delta * 8.5, 0.0, 1.0))
+	# ---- keep the lens out of the scenery. The chase camera is allowed to swing
+	# wide, but when the car runs off the road it used to slide straight inside a
+	# building and the frame filled with a flat wall. Clamping the lateral offset
+	# from the road centre at the camera's own station is one distance compare.
+	if not fixed and n_pts > 16:
+		# walk back from the player's cached segment index instead of a binary
+		# search: the camera is only a few segments behind the car, so this is
+		# two or three compares rather than nine on every frame
+		var ci := clampi(_cam_seg, 0, n_pts - 1)
+		var want_d := maxf(0.0, player.prog - back)
+		var guard := 0
+		while guard < 24 and ci > 0 and cum[ci] > want_d:
+			ci -= 1
+			guard += 1
+		_cam_seg = ci
+		var cen: Vector3 = track_pts[ci]
+		var off := cam.position - cen
+		var lat := Vector3(off.x, 0.0, off.z)
+		var max_lat := ROAD_HALF + 5.0
+		if lat.length_squared() > max_lat * max_lat:
+			lat = lat.normalized() * max_lat
+			cam.position = cen + lat + Vector3(0.0, off.y, 0.0)
 	# look down the road the car is actually travelling, not where its nose points
 	var look := player.pos + dir * 11.0 + Vector3(0, 1.35, 0)
 	if shake > 0.01:
@@ -2981,6 +3098,53 @@ func tick_bursts(delta: float) -> void:
 	_bursts = keep
 
 
+# ------------------------------------------------------------ slipstream
+## Sit in a rival's wake and you get pulled along. This is the mechanic that
+## makes NFS overtakes feel earned: follow close, build a draft, then slingshot
+## past with a nitro top-up. It is also a real racing effect, not a gimmick --
+## the tow is worth roughly 8 km/h at full charge.
+var slip := 0.0
+var _slip_msg_cd := 0.0
+
+
+func tick_slipstream(delta: float) -> void:
+	if player == null or state != GState.RACE:
+		slip = maxf(0.0, slip - delta * 0.85)
+		return
+	_slip_msg_cd = maxf(0.0, _slip_msg_cd - delta)
+	var fwd := Vector3(sin(player.heading), 0.0, cos(player.heading))
+	var best := 0.0
+	for c in cars:
+		if c.is_player or c.finished:
+			continue
+		var rel: Vector3 = c.pos - player.pos
+		var ahead: float = rel.dot(fwd)
+		# must be in front, close, and roughly in line -- not off to one side
+		if ahead < 2.0 or ahead > 26.0:
+			continue
+		var side: float = absf(rel.dot(Vector3(fwd.z, 0.0, -fwd.x)))
+		var lane: float = clampf(1.0 - side / 3.4, 0.0, 1.0)
+		if lane <= 0.0:
+			continue
+		var gap: float = clampf(1.0 - (ahead - 2.0) / 24.0, 0.0, 1.0)
+		var q: float = lane * gap * clampf(player.speed / MAX_SPEED, 0.0, 1.0)
+		best = maxf(best, q)
+	if best > 0.12:
+		# charges fast up close, bleeds slower than it builds
+		slip = minf(1.0, slip + delta * (0.9 + best * 1.6))
+		if slip > 0.35 and _slip_msg_cd <= 0.0 and player.speed > MAX_SPEED * 0.6:
+			_slip_msg_cd = 4.5
+			flash("SLIPSTREAM", 0.9)
+	elif slip <= 0.0:
+		slip = 0.0
+	slip = maxf(0.0, slip - delta * 0.12)
+
+
+## How much extra top speed the draft is worth right now (m/s).
+func slip_bonus() -> float:
+	return slip * 2.4
+
+
 # ------------------------------------------------------------ near miss
 ## Threading past a rival at speed is the single most repeatable thrill in an
 ## arcade racer, and the base game said nothing when you did it. A near miss
@@ -4254,6 +4418,130 @@ func build_pickups() -> void:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_pickup_root.add_child(node)
 		pickups.append({ "node": node, "prog": cum[idx], "alive": true, "t": 0.0 })
+	build_boost_gates()
+
+
+# ------------------------------------------------------------ boost gates
+## Bright chevrons painted across the racing line in the fastest part of the
+## lap. Driving through one pays a chunk of nitro and a short shove, so taking
+## the right line is worth something even when the tank is full. This is the
+## cheapest sense of "the track is rewarding me" a racer can have.
+var boost_gates: Array = []
+var _gate_root: Node3D = null
+
+
+func build_boost_gates() -> void:
+	if _gate_root != null and is_instance_valid(_gate_root):
+		_gate_root.queue_free()
+	boost_gates.clear()
+	_gate_root = Node3D.new()
+	_gate_root.name = "BoostGates"
+	add_child(_gate_root)
+	if track_pts.size() < 16 or track_len < 200.0:
+		return
+	var quad := QuadMesh.new()
+	quad.size = Vector2(ROAD_HALF * 1.7, 1.5)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.55, 0.08, 0.55)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.45, 0.05)
+	mat.emission_energy_multiplier = 2.2
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	quad.material = mat
+	# Two vertical rails plus the chevron on the tarmac: a gate has to be legible
+	# from 200 m away or it is a free boost the player never sees coming. The
+	# rails are the silhouette, the chevron is the thing that reads once you are
+	# on top of it.
+	# Solid, saturated bars rather than alpha-blended ones: with bloom on, a
+	# translucent emissive slab washes out to pale beige and stops reading as a
+	# gate at all. Opaque and dimmer keeps the orange.
+	# Boxes, not quads: a quad is single-sided, so a post facing along the track
+	# is invisible from the one direction the player always arrives from.
+	var rail := BoxMesh.new()
+	rail.size = Vector3(0.8, 8.2, 0.6)
+	var rail_mat := StandardMaterial3D.new()
+	rail_mat.albedo_color = Color(1.0, 0.42, 0.06)
+	rail_mat.emission_enabled = true
+	rail_mat.emission = Color(1.0, 0.38, 0.04)
+	rail_mat.emission_energy_multiplier = 1.15
+	rail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rail.material = rail_mat
+	# the crossbar that turns two posts into an arch: the silhouette is what
+	# makes a gate visible over a crest or behind traffic
+	var bar := BoxMesh.new()
+	bar.size = Vector3(ROAD_HALF * 2.7 + 1.6, 1.15, 0.6)
+	bar.material = rail_mat
+	# spread the four gates round the lap but bias them onto straighter road, so
+	# driving through one is a decision rather than a reflex on a blind corner
+	var chosen: Array = []
+	for cand in 12:
+		var d := (float(cand) + 0.62) / 12.0 * track_len
+		var cidx := index_at_distance(d)
+		var ahead := index_at_distance(fposmod(d + 40.0, track_len))
+		var t0: Vector3 = track_tan[cidx]
+		var t1: Vector3 = track_tan[ahead]
+		if t0.dot(t1) < 0.86:
+			continue
+		var near := false
+		for c in chosen:
+			if absf(float(c) - d) < track_len * 0.12:
+				near = true
+		if near:
+			continue
+		chosen.append(d)
+		if chosen.size() >= 4:
+			break
+	for d in chosen:
+		var idx := index_at_distance(float(d))
+		var node := MeshInstance3D.new()
+		node.mesh = quad
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# laid flat on the road, angled across it like a chevron
+		node.position = track_pts[idx] + Vector3(0, 0.04, 0)
+		var tan: Vector3 = track_tan[idx]
+		var yaw := atan2(tan.x, tan.z)
+		node.rotation.y = yaw
+		node.rotation.x = -PI * 0.5
+		_gate_root.add_child(node)
+		# the two uprights, set just outside the lane
+		var side := Vector3(tan.z, 0.0, -tan.x).normalized()
+		for sgn in [-1.0, 1.0]:
+			var r := MeshInstance3D.new()
+			r.mesh = rail
+			r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			r.position = track_pts[idx] + side * sgn * ROAD_HALF * 1.35 + Vector3(0, 3.0, 0)
+			r.rotation.y = yaw
+			_gate_root.add_child(r)
+		var cap := MeshInstance3D.new()
+		cap.mesh = bar
+		cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cap.position = track_pts[idx] + Vector3(0, 7.2, 0)
+		cap.rotation.y = yaw
+		_gate_root.add_child(cap)
+		boost_gates.append({ "node": node, "prog": cum[idx], "cooldown": 0.0 })
+
+
+func tick_boost_gates(delta: float) -> void:
+	if boost_gates.is_empty() or player == null or state != GState.RACE:
+		return
+	for g in boost_gates:
+		var cd: float = float(g["cooldown"]) - delta
+		g["cooldown"] = maxf(0.0, cd)
+		var node: MeshInstance3D = g["node"]
+		if is_instance_valid(node):
+			# a slow pulse so the gates read as live rather than painted
+			node.transparency = 0.35 + 0.3 * (0.5 + 0.5 * sin(menu_t * 4.0))
+		if cd > 0.0:
+			continue
+		var gap: float = absf(wrapf(float(g["prog"]) - player.prog, -track_len * 0.5, track_len * 0.5))
+		if gap < 3.2:
+			g["cooldown"] = 4.0
+			player.nitro = minf(1.0, player.nitro + 0.28)
+			player.speed = minf(player.speed + 4.5, nitro_speed_of() + slip_bonus())
+			shake = maxf(shake, 0.14)
+			flash("BOOST", 0.55)
+			play_action("res://assets/sfx/nitro_burst.wav", -13.0, 1.15)
 
 
 func update_pickups(delta: float) -> void:
@@ -6038,6 +6326,9 @@ var ghost: Node3D = null
 var ghost_trace: Array = []          # [t, angle, speed] per sample
 var ghost_t := 0.0
 var ghost_playing := false
+## Metres between you and your best lap: positive means it is ahead.
+var ghost_gap := 0.0
+var ghost_visible_gap := false
 var _ghost_rec := []                 # this lap's trace
 var _ghost_rec_t := 0.0
 var _ghost_sample := 0
@@ -6099,6 +6390,7 @@ func tick_ghost(p: CarState, delta: float) -> void:
 		i += 1
 	if i >= ghost_trace.size() - 1:
 		_set_ghost_visible(false)
+		ghost_visible_gap = false
 		return
 	var a: Array = ghost_trace[i]
 	var nxt: Array = ghost_trace[mini(i + 1, ghost_trace.size() - 1)]
@@ -6116,6 +6408,11 @@ func tick_ghost(p: CarState, delta: float) -> void:
 	_set_ghost_visible(prog > 0.0 and state != GState.MENU)
 	ghost.position = Vector3(track_pts[idx].x, track_pts[idx].y, track_pts[idx].z)
 	ghost.rotation.y = hd
+	# ---- the ghost as a rival, not scenery. How far ahead or behind your
+	# best lap you are right now: without a number this is a decoration, with
+	# one it is something to chase.
+	ghost_gap = wrapf(prog - p.prog, -track_len * 0.5, track_len * 0.5)
+	ghost_visible_gap = true
 
 
 func _ensure_ghost() -> void:
