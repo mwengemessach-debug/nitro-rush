@@ -815,7 +815,12 @@ func draw_gate_marker(c: Control) -> void:
 		safe_bot = minf(safe_bot, ctl_top - 34.0 * sc)
 	if safe_bot < margin + 60.0 * sc:
 		safe_bot = vp.y * 0.55
-	var on_screen := not behind and sp.x > margin and sp.x < vp.x - margin and sp.y > margin and sp.y < safe_bot
+	# the dial owns its corner; a distance pill printed through it is unreadable
+	# and reads as a HUD bug, so keep the pointer out of that circle too
+	var dial_r: float = tacho_radius(vp)
+	var dial_c: Vector2 = tacho_centre(vp, dial_r)
+	var dial := Rect2(dial_c - Vector2(dial_r, dial_r), Vector2(dial_r, dial_r) * 2.0).grow(26.0 * sc)
+	var on_screen := not behind and sp.x > margin and sp.x < vp.x - margin and sp.y > margin and sp.y < safe_bot and not dial.has_point(sp)
 	var col := Color(1.0, 0.80, 0.38)
 	if on_screen:
 		# already readable in the world: a small dark-backed distance tag under
@@ -830,6 +835,9 @@ func draw_gate_marker(c: Control) -> void:
 		dir = Vector2(0.0, 1.0)
 	dir = dir.normalized()
 	var at := Vector2(clampf(sp.x, margin, vp.x - margin), clampf(sp.y, margin, safe_bot))
+	if dial.has_point(at):
+		# slide it left of the dial rather than on top of it
+		at.x = minf(at.x, dial.position.x - 40.0 * sc)
 	var ang := dir.angle()
 	var r := 13.0 * sc
 	for i in 3:
