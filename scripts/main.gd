@@ -691,18 +691,64 @@ func hud_paint(c: Control) -> void:
 			draw_boost_vignette(c)
 		draw_money_pop(c)
 
+## ONE authoritative HUD size. Drawing uses the painter's rect; hit-testing
+## used to ask the Viewport for get_visible_rect().size independently, and with
+## canvas_items stretching those are not always the same number. That is exactly
+## how a touch box ends up somewhere other than the button it drew: layout_hud()
+## records the size here and both the painter and handle_touch() read it back.
+var _touch_vp := Vector2(1280.0, 720.0)
+
+
+func touch_space() -> Vector2:
+	if _hud_vp != Vector2.ZERO:
+		return _hud_vp
+	return _touch_vp
+
+
+## True when the screen is taller than it is wide, i.e. the phone is upright.
+## The game is landscape-only, but split screen, a car head unit or a mis-set
+## orientation can present a portrait surface, and the landscape layout puts
+## every button off the bottom edge there -- which is what "the buttons only
+## work sideways" looks like.
+func is_upright(vp: Vector2) -> bool:
+	return vp.y > vp.x * 1.05
+
+
 func layout_buttons(vp: Vector2) -> void:
-	var s := vp.y / 720.0
+	# scale off the SHORT side so one scale works in both orientations
+	var s := minf(vp.x, vp.y) / 720.0
+	if is_upright(vp):
+		layout_buttons_upright(vp, s)
+		return
 	btn_rects["NITRO"] = Rect2(vp.x - 190.0 * s, vp.y - 180.0 * s, 150.0 * s, 150.0 * s)
 	btn_rects["DRIFT"] = Rect2(vp.x - 360.0 * s, vp.y - 160.0 * s, 130.0 * s, 130.0 * s)
 	btn_rects["BRAKE"] = Rect2(vp.x - 360.0 * s, vp.y - 300.0 * s, 130.0 * s, 100.0 * s)
 	btn_rects["<"] = Rect2(30.0 * s, vp.y - 150.0 * s, 130.0 * s, 130.0 * s)
 	btn_rects[">"] = Rect2(180.0 * s, vp.y - 150.0 * s, 130.0 * s, 130.0 * s)
 
+## Thumb-friendly upright layout: steering under the left thumb, pedals under
+## the right, inside the bottom quarter where a thumb actually reaches.
+func layout_buttons_upright(vp: Vector2, s: float) -> void:
+	var gap := 16.0 * s
+	var steer_w := (vp.x - gap * 3.0) * 0.5
+	var steer_h := 120.0 * s
+	var row_y := vp.y - steer_h - 24.0 * s
+	btn_rects["<"] = Rect2(gap, row_y, steer_w, steer_h)
+	btn_rects[">"] = Rect2(gap * 2.0 + steer_w, row_y, steer_w, steer_h)
+	# pedals above the steering row, so reaching for the brake never brushes
+	# "steer left" on the way
+	var ped_h := 96.0 * s
+	var ped_w := (vp.x - gap * 4.0) / 3.0
+	var ped_y := row_y - ped_h - gap
+	btn_rects["BRAKE"] = Rect2(gap, ped_y, ped_w, ped_h)
+	btn_rects["DRIFT"] = Rect2(gap * 2.0 + ped_w, ped_y, ped_w, ped_h)
+	btn_rects["NITRO"] = Rect2(gap * 3.0 + ped_w * 2.0, ped_y, ped_w, ped_h)
+
+
 func draw_touch_buttons(c: Control) -> void:
 	if not DisplayServer.is_touchscreen_available():
 		return
-	var vp := c.get_viewport_rect().size
+	var vp := touch_space()
 	layout_buttons(vp)
 	var s := vp.y / 720.0
 	for key in btn_rects:
@@ -780,10 +826,14 @@ func _input(event: InputEvent) -> void:
 		else:
 			handle_touch(event.index, event.pressed, event.position)
 	if event is InputEventScreenDrag:
-		handle_touch(event.index, true, event.position)
+		# A finger that slides a few pixels off a button should keep it: holding
+		# "steer left" and drifting a thumb is normal on a phone.
+		if not touch_map.has(event.index):
+			handle_touch(event.index, true, event.position)
 
 func handle_touch(index: int, pressed: bool, pos: Vector2) -> void:
-	layout_buttons(get_viewport().get_visible_rect().size)
+	# the same space the buttons were drawn in, never a re-derived one
+	layout_buttons(touch_space())
 	if pressed:
 		var hit := ""
 		for key in btn_rects:
@@ -1499,7 +1549,12 @@ func make_hero_car(slot: int) -> Node3D:
 	var model: Node3D = packed.instantiate()
 	model.name = "Model"
 	root.add_child(model)
-	_apply_livery(model, entry["color"])
+	# The player's paint choice wins over the hero car's default colour, so what
+	# they buy in the garage is what they drive.
+	var hero_tint: Color = entry["color"]
+	if has_method("paint_color"):
+		hero_tint = paint_color()
+	_apply_livery(model, hero_tint)
 	_hide_baked_shadow(model)
 	_hide_car_interior(model)
 	_bake_car_body(model)
@@ -2698,6 +2753,7 @@ func default_career() -> Dictionary:
 		"best_lap": {},
 		"takedowns": 0,
 		"drift_total": 0,
+		"paint": 0,
 	}
 
 
@@ -2719,7 +2775,7 @@ func load_career() -> void:
 				# JSON has one number type, so every saved count comes back as a
 				# float. Godot 4.7 stopped silently coercing those where an int
 				# is expected, and a "3.0" chapter compares wrong against ints.
-				for key: String in ["chapter", "takedowns", "drift_total"]:
+				for key: String in ["chapter", "takedowns", "drift_total", "paint"]:
 					if career.has(key):
 						career[key] = int(career[key])
 				if career.get("upgrades", {}) is Dictionary:
@@ -3108,6 +3164,58 @@ func bank_drift(p: CarState) -> void:
 	p.drift_score = 0.0
 
 
+# ------------------------------------------------------------ paint shop
+## Six paints, and the choice lives in the career save so it survives a
+## reinstall and reaches the cloud save like every other career field. The
+## livery pass already tints the body panels from one colour, so this is a
+## re-tint rather than a new art pipeline.
+const PAINTS := [
+	{"name": "KATWE RED", "col": Color(0.92, 0.13, 0.16)},
+	{"name": "NILE BLUE", "col": Color(0.12, 0.45, 0.95)},
+	{"name": "GOLD", "col": Color(0.98, 0.74, 0.12)},
+	{"name": "MATATU GREEN", "col": Color(0.16, 0.72, 0.34)},
+	{"name": "NIGHT", "col": Color(0.16, 0.16, 0.20)},
+	{"name": "PEARL", "col": Color(0.92, 0.93, 0.95)},
+]
+
+
+func paint_index() -> int:
+	return clampi(int(career.get("paint", 0)), 0, PAINTS.size() - 1)
+
+
+func paint_color() -> Color:
+	return PAINTS[paint_index()]["col"]
+
+
+func paint_cost(i: int) -> int:
+	if i == paint_index():
+		return -1
+	return 12000
+
+
+func select_paint(i: int) -> void:
+	if i < 0 or i >= PAINTS.size() or i == paint_index():
+		return
+	var cost := paint_cost(i)
+	if cost > 0 and money() < cost:
+		garage_msg("NOT ENOUGH FOR THAT PAINT")
+		return
+	if cost > 0:
+		career["money"] = money() - cost
+	career["paint"] = i
+	save_career()
+	_repaint_player()
+
+
+## Re-tints the car in place: no rebuild, so the garage does not hitch.
+func _repaint_player() -> void:
+	if player == null or player.node == null or not is_instance_valid(player.node):
+		return
+	var model := player.node.get_node_or_null("Model")
+	if model != null:
+		_apply_livery(model as Node3D, paint_color())
+
+
 # ------------------------------------------------------------ minimap
 func _compute_track_bounds() -> void:
 	if _minimap_bounds.size != Vector2.ZERO:
@@ -3261,12 +3369,27 @@ func close_garage() -> void:
 
 func layout_garage(vp: Vector2) -> void:
 	garage_rects.clear()
-	var s := vp.y / 720.0
-	var row_h := 84.0 * s
+	var s := minf(vp.x, vp.y) / 720.0
+	# Everything has to fit between the header and the footer, so row height is
+	# derived from the space that is actually left. Fixed 84*s rows pushed the
+	# RACE button off the bottom of a 2340x1080 phone.
 	var top := vp.y * 0.30
+	var budget := vp.y - top - 150.0 * s
+	var row_h := clampf((budget - 150.0 * s) / float(UPGRADES.size()) - 12.0 * s, 46.0 * s, 78.0 * s)
+	var wide := minf(600.0 * s, vp.x * 0.86)
 	for i in UPGRADES.size():
-		garage_rects["up%d" % i] = Rect2(vp.x * 0.5 - 300.0 * s, top + float(i) * (row_h + 14.0 * s), 600.0 * s, row_h)
-	garage_rects["go"] = Rect2(vp.x * 0.5 - 220.0 * s, top + 4.0 * (row_h + 14.0 * s) + 24.0 * s, 440.0 * s, 72.0 * s)
+		garage_rects["up%d" % i] = Rect2(vp.x * 0.5 - wide * 0.5,
+			top + float(i) * (row_h + 12.0 * s), wide, row_h)
+	var after := top + float(UPGRADES.size()) * (row_h + 12.0 * s)
+	var sw := minf(64.0 * s, (wide - 50.0 * s) / 6.0)
+	var gapx := 10.0 * s
+	var run := sw * 6.0 + gapx * 5.0
+	for i in PAINTS.size():
+		garage_rects["paint%d" % i] = Rect2(
+			vp.x * 0.5 - run * 0.5 + float(i) * (sw + gapx),
+			after + 34.0 * s, sw, sw)
+	garage_rects["go"] = Rect2(vp.x * 0.5 - minf(220.0 * s, vp.x * 0.42),
+		after + 34.0 * s + sw + 14.0 * s, minf(440.0 * s, vp.x * 0.84), 62.0 * s)
 
 
 func draw_garage(c: Control) -> void:
@@ -3276,18 +3399,42 @@ func draw_garage(c: Control) -> void:
 	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.03, 0.06, 0.82))
 	var f: Font = ThemeDB.fallback_font
 	var ch := current_chapter()
-	var header := "GARAGE  -  after \"%s\"" % str(ch["title"])
-	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.15), header,
-		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(30.0 * s), Color(0.85, 0.92, 1.0))
-	# graphics tier, and how to change it, right where a player is setting up
-	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.245),
+	# Header stack, top to bottom, each on its own line so nothing can collide:
+	#   title / wallet / stat bars / graphics / hint / upgrade rows / paint / race
+	var y := vp.y * 0.075
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, y), "GARAGE  -  after \"%s\"" % str(ch["title"]),
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(26.0 * s), Color(0.85, 0.92, 1.0))
+	y += 34.0 * s
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, y), format_money(money()),
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(34.0 * s), Color(0.35, 1.0, 0.55))
+	# ---- stat bars: a purchase visibly moves a number instead of a pip
+	y += 16.0 * s
+	var stats := [
+		{"label": "SPEED", "v": (top_speed() / 52.0 - 1.0) / 0.30},
+		{"label": "GRIP", "v": (turn_mul() - 1.0) / 0.32},
+		{"label": "NITRO", "v": float(upg("nitro")) / 3.0},
+		{"label": "ACCEL", "v": (accel_mul() - 1.0) / 0.28},
+	]
+	var bar_w := minf(120.0 * s, vp.x * 0.13)
+	var gap_b := 22.0 * s
+	var total := (bar_w + gap_b) * float(stats.size()) - gap_b
+	for i in stats.size():
+		var st: Dictionary = stats[i]
+		var x := vp.x * 0.5 - total * 0.5 + float(i) * (bar_w + gap_b)
+		c.draw_string(f, Vector2(x, y), str(st["label"]),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, int(12.0 * s), Color(1, 1, 1, 0.62))
+		var filled: float = clampf(float(st["v"]), 0.05, 1.0)
+		c.draw_rect(Rect2(x, y + 4.0 * s, bar_w, 8.0 * s), Color(1, 1, 1, 0.14))
+		c.draw_rect(Rect2(x, y + 4.0 * s, bar_w * filled, 8.0 * s),
+			Color(0.35, 1.0, 0.6) if filled > 0.66 else Color(1.0, 0.78, 0.25))
+	y += 26.0 * s
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, y),
 		"GRAPHICS: %s   (Q to change)" % quality_label(),
-		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(18.0 * s), Color(0.55, 0.85, 1.0))
-	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.21), format_money(money()),
-		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(40.0 * s), Color(0.35, 1.0, 0.55))
-	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.255),
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(15.0 * s), Color(0.55, 0.85, 1.0))
+	y += 20.0 * s
+	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, y),
 		"Tap a part to buy  \u2022  1-4 on keyboard  \u2022  SPACE to race",
-		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(18.0 * s), Color(1, 1, 1, 0.55))
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(14.0 * s), Color(1, 1, 1, 0.45))
 	# cloud save indicator: the player should be able to see progress is safe
 	var cc := Color(0.45, 1.0, 0.6)
 	var ct := "CLOUD SAVE: " + cloud_status.to_upper()
@@ -3302,7 +3449,7 @@ func draw_garage(c: Control) -> void:
 	if cloud_detail != "" and cloud_status != "offline":
 		ct += "  \u2013  " + cloud_detail
 	c.draw_string(f, Vector2(vp.x * 0.5 - 400.0 * s, vp.y * 0.955), ct,
-		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(16.0 * s), cc)
+		HORIZONTAL_ALIGNMENT_CENTER, 800.0 * s, int(14.0 * s), cc)
 	for i in UPGRADES.size():
 		var row: Dictionary = UPGRADES[i]
 		var id := str(row["id"])
@@ -3311,13 +3458,12 @@ func draw_garage(c: Control) -> void:
 		var mx := upg_max(id)
 		c.draw_rect(r, Color(0.10, 0.14, 0.22, 0.92))
 		c.draw_rect(r, Color(0.35, 0.55, 0.85, 0.55), false, 1.5 * s)
-		c.draw_string(f, r.position + Vector2(20.0 * s, 34.0 * s), str(row["name"]),
-			HORIZONTAL_ALIGNMENT_LEFT, -1, int(24.0 * s), Color(1, 1, 1))
-		c.draw_string(f, r.position + Vector2(20.0 * s, 62.0 * s), str(row["desc"]),
-			HORIZONTAL_ALIGNMENT_LEFT, -1, int(16.0 * s), Color(1, 1, 1, 0.55))
-		# level pips
+		c.draw_string(f, r.position + Vector2(16.0 * s, 26.0 * s), str(row["name"]),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, int(21.0 * s), Color(1, 1, 1))
+		c.draw_string(f, r.position + Vector2(16.0 * s, r.size.y - 10.0 * s), str(row["desc"]),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, int(13.0 * s), Color(1, 1, 1, 0.5))
 		for k in mx:
-			var pr := Rect2(r.position + Vector2(210.0 * s + float(k) * 28.0 * s, 34.0 * s), Vector2(20.0 * s, 20.0 * s))
+			var pr := Rect2(r.position + Vector2(190.0 * s + float(k) * 26.0 * s, 22.0 * s), Vector2(18.0 * s, 18.0 * s))
 			var on := k < lvl
 			c.draw_rect(pr, Color(0.35, 1.0, 0.6) if on else Color(1, 1, 1, 0.18))
 		var cost := upg_cost(id)
@@ -3325,8 +3471,23 @@ func draw_garage(c: Control) -> void:
 		var col := Color(1, 1, 1, 0.35)
 		if cost >= 0:
 			col = Color(0.35, 1.0, 0.55) if money() >= cost else Color(1.0, 0.45, 0.45)
-		c.draw_string(f, r.position + Vector2(r.size.x - 220.0 * s, 52.0 * s), label,
-			HORIZONTAL_ALIGNMENT_RIGHT, 195.0 * s, int(22.0 * s), col)
+		c.draw_string(f, r.position + Vector2(r.size.x - 210.0 * s, 42.0 * s), label,
+			HORIZONTAL_ALIGNMENT_RIGHT, 190.0 * s, int(19.0 * s), col)
+	# ---- paint shop row
+	var first_paint: Rect2 = garage_rects["paint0"]
+	c.draw_string(f, Vector2(vp.x * 0.5 - 300.0 * s, first_paint.position.y - 10.0 * s),
+		"PAINT", HORIZONTAL_ALIGNMENT_CENTER, 600.0 * s, int(15.0 * s),
+		Color(1, 1, 1, 0.55))
+	for i in PAINTS.size():
+		var pr: Rect2 = garage_rects["paint%d" % i]
+		c.draw_rect(pr, PAINTS[i]["col"])
+		if i == paint_index():
+			c.draw_rect(pr.grow(3.0 * s), Color(1, 1, 1, 0.95), false, 2.5 * s)
+			c.draw_rect(pr.grow(-pr.size.x * 0.34), Color(1, 1, 1, 0.85))
+		else:
+			c.draw_rect(pr, Color(0, 0, 0, 0.35), false, 1.5 * s)
+		if paint_cost(i) > 0 and money() < paint_cost(i):
+			c.draw_rect(pr, Color(0, 0, 0, 0.55))
 	var go: Rect2 = garage_rects["go"]
 	c.draw_rect(go, Color(1.0, 0.72, 0.15, 0.92))
 	c.draw_string(f, go.position + Vector2(0, go.size.y * 0.68), "RACE THE NEXT CHAPTER",
@@ -3342,10 +3503,15 @@ func garage_msg(txt: String) -> void:
 
 
 func garage_click(pos: Vector2) -> void:
-	layout_garage(get_viewport().get_visible_rect().size)
+	# the same space the garage was drawn in (see touch_space)
+	layout_garage(touch_space())
 	if garage_rects.get("go", Rect2()).has_point(pos):
 		close_garage()
 		return
+	for i in PAINTS.size():
+		if (garage_rects["paint%d" % i] as Rect2).has_point(pos):
+			select_paint(i)
+			return
 	for i in UPGRADES.size():
 		if (garage_rects["up%d" % i] as Rect2).has_point(pos):
 			try_buy(str((UPGRADES[i] as Dictionary)["id"]))
@@ -3383,6 +3549,7 @@ var _minimap_reserve := 0.0
 
 func layout_hud(vp: Vector2) -> void:
 	_hud_vp = vp
+	_touch_vp = vp
 	var s := clampf(vp.y / 720.0, 0.7, 2.4)
 	# The scale above follows the SHORT side of the screen, which is right for
 	# every HUD readout pinned to a corner. Full-width captions are different:

@@ -134,6 +134,25 @@ if [ "$LAY_RC" != "0" ]; then
   exit 1
 fi
 echo "layout test passed"
+
+# Touch gate. The buttons are drawn from btn_rects and hit-tested against the
+# same rects, but the two used to be derived from different coordinate spaces,
+# and there was no portrait layout at all.
+set +e
+./godot --headless --path . tools/touch_test.tscn 2>&1 | tail -8
+TCH_RC=${PIPESTATUS[0]}
+./godot --headless --path . tools/garage_test.tscn 2>&1 | tail -8
+GAR_RC=${PIPESTATUS[0]}
+set -e
+if [ "$TCH_RC" != "0" ]; then
+  echo "!!! TOUCH TEST FAILED (rc=$TCH_RC) - controls do not match the screen"
+  exit 1
+fi
+if [ "$GAR_RC" != "0" ]; then
+  echo "!!! GARAGE TEST FAILED (rc=$GAR_RC) - the garage does not work"
+  exit 1
+fi
+echo "touch and garage tests passed"
 ./godot --headless --import . > import.log 2>&1 || true
 ./godot --headless --import . >> import.log 2>&1 || true
 mkdir -p builds

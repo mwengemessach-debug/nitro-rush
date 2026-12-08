@@ -108,7 +108,12 @@ func make_hero_car(slot: int) -> Node3D:
 	var model: Node3D = packed.instantiate()
 	model.name = "Model"
 	root.add_child(model)
-	_apply_livery(model, entry["color"])
+	# The player's paint choice wins over the hero car's default colour, so what
+	# they buy in the garage is what they drive.
+	var hero_tint: Color = entry["color"]
+	if has_method("paint_color"):
+		hero_tint = paint_color()
+	_apply_livery(model, hero_tint)
 	_hide_baked_shadow(model)
 	_hide_car_interior(model)
 	_bake_car_body(model)

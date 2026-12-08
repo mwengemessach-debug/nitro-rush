@@ -1,16 +1,62 @@
 
+## ONE authoritative HUD size. Drawing uses the painter's rect; hit-testing
+## used to ask the Viewport for get_visible_rect().size independently, and with
+## canvas_items stretching those are not always the same number. That is exactly
+## how a touch box ends up somewhere other than the button it drew: layout_hud()
+## records the size here and both the painter and handle_touch() read it back.
+var _touch_vp := Vector2(1280.0, 720.0)
+
+
+func touch_space() -> Vector2:
+	if _hud_vp != Vector2.ZERO:
+		return _hud_vp
+	return _touch_vp
+
+
+## True when the screen is taller than it is wide, i.e. the phone is upright.
+## The game is landscape-only, but split screen, a car head unit or a mis-set
+## orientation can present a portrait surface, and the landscape layout puts
+## every button off the bottom edge there -- which is what "the buttons only
+## work sideways" looks like.
+func is_upright(vp: Vector2) -> bool:
+	return vp.y > vp.x * 1.05
+
+
 func layout_buttons(vp: Vector2) -> void:
-	var s := vp.y / 720.0
+	# scale off the SHORT side so one scale works in both orientations
+	var s := minf(vp.x, vp.y) / 720.0
+	if is_upright(vp):
+		layout_buttons_upright(vp, s)
+		return
 	btn_rects["NITRO"] = Rect2(vp.x - 190.0 * s, vp.y - 180.0 * s, 150.0 * s, 150.0 * s)
 	btn_rects["DRIFT"] = Rect2(vp.x - 360.0 * s, vp.y - 160.0 * s, 130.0 * s, 130.0 * s)
 	btn_rects["BRAKE"] = Rect2(vp.x - 360.0 * s, vp.y - 300.0 * s, 130.0 * s, 100.0 * s)
 	btn_rects["<"] = Rect2(30.0 * s, vp.y - 150.0 * s, 130.0 * s, 130.0 * s)
 	btn_rects[">"] = Rect2(180.0 * s, vp.y - 150.0 * s, 130.0 * s, 130.0 * s)
 
+## Thumb-friendly upright layout: steering under the left thumb, pedals under
+## the right, inside the bottom quarter where a thumb actually reaches.
+func layout_buttons_upright(vp: Vector2, s: float) -> void:
+	var gap := 16.0 * s
+	var steer_w := (vp.x - gap * 3.0) * 0.5
+	var steer_h := 120.0 * s
+	var row_y := vp.y - steer_h - 24.0 * s
+	btn_rects["<"] = Rect2(gap, row_y, steer_w, steer_h)
+	btn_rects[">"] = Rect2(gap * 2.0 + steer_w, row_y, steer_w, steer_h)
+	# pedals above the steering row, so reaching for the brake never brushes
+	# "steer left" on the way
+	var ped_h := 96.0 * s
+	var ped_w := (vp.x - gap * 4.0) / 3.0
+	var ped_y := row_y - ped_h - gap
+	btn_rects["BRAKE"] = Rect2(gap, ped_y, ped_w, ped_h)
+	btn_rects["DRIFT"] = Rect2(gap * 2.0 + ped_w, ped_y, ped_w, ped_h)
+	btn_rects["NITRO"] = Rect2(gap * 3.0 + ped_w * 2.0, ped_y, ped_w, ped_h)
+
+
 func draw_touch_buttons(c: Control) -> void:
 	if not DisplayServer.is_touchscreen_available():
 		return
-	var vp := c.get_viewport_rect().size
+	var vp := touch_space()
 	layout_buttons(vp)
 	var s := vp.y / 720.0
 	for key in btn_rects:

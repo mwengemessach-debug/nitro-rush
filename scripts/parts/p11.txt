@@ -50,10 +50,14 @@ func _input(event: InputEvent) -> void:
 		else:
 			handle_touch(event.index, event.pressed, event.position)
 	if event is InputEventScreenDrag:
-		handle_touch(event.index, true, event.position)
+		# A finger that slides a few pixels off a button should keep it: holding
+		# "steer left" and drifting a thumb is normal on a phone.
+		if not touch_map.has(event.index):
+			handle_touch(event.index, true, event.position)
 
 func handle_touch(index: int, pressed: bool, pos: Vector2) -> void:
-	layout_buttons(get_viewport().get_visible_rect().size)
+	# the same space the buttons were drawn in, never a re-derived one
+	layout_buttons(touch_space())
 	if pressed:
 		var hit := ""
 		for key in btn_rects:
