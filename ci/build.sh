@@ -151,6 +151,13 @@ if [ "$LOAD_RC" -ne 0 ]; then
   exit 1
 fi
 echo "loading caption test passed"
+./godot --headless --path . tools/result_test.tscn 2>&1 | tail -12
+RESULT_RC=${PIPESTATUS[0]}
+if [ "$RESULT_RC" -ne 0 ]; then
+  echo "!!! RESULT CARD TEST FAILED (rc=$RESULT_RC) - refusing to publish"
+  exit 1
+fi
+echo "result card test passed"
 ./godot --headless --path . tools/mechanics_test.tscn 2>&1 | tail -10
 TEST_RC=${PIPESTATUS[0]}
 if [ "$TEST_RC" -ne 0 ]; then

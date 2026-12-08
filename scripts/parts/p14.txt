@@ -138,15 +138,10 @@ func finish_player() -> void:
 	play_action("res://assets/sfx/reward.wav", -5.0)
 	after_finish(finish_rank == 1)
 	state_t = 0.0
-	var names := ["1st", "2nd", "3rd", "4th", "5th"]
-	var txt := "%s PLACE!" % names[clamp(finish_rank - 1, 0, 4)]
-	if player.best_lap >= 0.0:
-		txt += "\nBest lap: %.2fs" % player.best_lap
-	txt += "\nTotal: %.2fs" % player.total_time
-	txt += "\n\nPress SPACE or tap to race again"
-	result_lbl.text = txt
-	result_lbl.visible = true
+	# the result card and the CONTINUE button are drawn by the painter now; the
+	# old result_lbl dump is gone, it collided with everything on a phone
 	count_lbl.visible = false
+	result_lbl.visible = false
 
 # ============================================================
 #  Camera

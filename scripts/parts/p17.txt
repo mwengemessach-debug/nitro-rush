@@ -333,22 +333,22 @@ func after_finish(won: bool) -> void:
 	var place: int = clampi(finish_rank - 1, 0, PRIZE.size() - 1)
 	var prize: int = int(PRIZE[place])
 	add_money(prize)
-	commit_lap_best()
-	# No outro dialogue: finishing goes straight to the garage, where the
-	# prize money and the next chapter are already waiting.
+	# No outro dialogue, but not straight to the garage either: the result card
+	# is the beat that tells you what you just did. It captures its own numbers
+	# here and opens the garage when the player taps CONTINUE.
+	capture_result()
 	if won:
 		var chapters: Array = STORY["chapters"]
 		chapter_index = mini(chapter_index + 1, chapters.size() - 1)
 	save_career()
-	open_garage()
 
 
 ## Best-lap bookkeeping has to happen before the dialogue so the garage
 ## and the result card agree.
-func commit_lap_best() -> void:
+func commit_lap_best() -> bool:
 	var ch := current_chapter()
 	if player == null or player.best_lap < 0.0:
-		return
+		return false
 	var best: Dictionary = career.get("best_lap", {})
 	var key: String = str(ch["id"])
 	var old: float = float(best.get(key, 1e9))
@@ -357,7 +357,10 @@ func commit_lap_best() -> void:
 		career["best_lap"] = best
 		add_money(25000)   # lap record bonus
 		flash("NEW LAP RECORD  +%s" % format_money(25000), 1.4)
+		save_career()
+		return true
 	save_career()
+	return false
 var cam_override := false
 var _built_chapter := -1
 

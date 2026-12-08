@@ -58,6 +58,12 @@ func hud_paint(c: Control) -> void:
 	if state == GState.GARAGE:
 		draw_garage(c)
 		return
+	if state == GState.FINISH:
+		# the race is over: the world keeps running behind the card, but no
+		# race HUD furniture belongs on top of a result
+		draw_results(c)
+		draw_speed_vignette(c)
+		return
 	draw_story_banner(c, get_process_delta_time())
 	draw_dialogue(c)
 	if state == GState.RACE or state == GState.COUNTDOWN or state == GState.FINISH:

@@ -66,6 +66,7 @@ func _process(delta: float) -> void:
 		update_horizon()
 	elif state == GState.FINISH:
 		state_t += delta
+		tick_results(delta)
 		for c in cars:
 			if not c.finished:
 				step_ai(c, delta)

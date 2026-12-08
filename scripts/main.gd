@@ -692,6 +692,12 @@ func hud_paint(c: Control) -> void:
 	if state == GState.GARAGE:
 		draw_garage(c)
 		return
+	if state == GState.FINISH:
+		# the race is over: the world keeps running behind the card, but no
+		# race HUD furniture belongs on top of a result
+		draw_results(c)
+		draw_speed_vignette(c)
+		return
 	draw_story_banner(c, get_process_delta_time())
 	draw_dialogue(c)
 	if state == GState.RACE or state == GState.COUNTDOWN or state == GState.FINISH:
@@ -969,20 +975,25 @@ func _input(event: InputEvent) -> void:
 				if state == GState.MENU:
 					begin_story()
 				elif state == GState.FINISH:
-					restart()
+					leave_results()
 			KEY_ENTER, KEY_R:
 				if state == GState.FINISH:
-					restart()
+					leave_results()
 	if event is InputEventMouseButton and event.pressed:
 		if state == GState.MENU:
 			begin_story()
 		elif state == GState.FINISH:
-			restart()
+			# only the CONTINUE button counts. Any tap used to restart the race
+			# outright, so a thumb still on the throttle at the finish line
+			# wiped the result card before it could be read.
+			if result_rect.has_point(event.position):
+				leave_results()
 	if event is InputEventScreenTouch:
 		if state == GState.MENU:
 			begin_story()
 		elif state == GState.FINISH:
-			restart()
+			if event.pressed and result_rect.has_point(event.position):
+				leave_results()
 		else:
 			handle_touch(event.index, event.pressed, event.position)
 	if event is InputEventScreenDrag:
@@ -1155,6 +1166,7 @@ func _process(delta: float) -> void:
 		update_horizon()
 	elif state == GState.FINISH:
 		state_t += delta
+		tick_results(delta)
 		for c in cars:
 			if not c.finished:
 				step_ai(c, delta)
@@ -1427,15 +1439,10 @@ func finish_player() -> void:
 	play_action("res://assets/sfx/reward.wav", -5.0)
 	after_finish(finish_rank == 1)
 	state_t = 0.0
-	var names := ["1st", "2nd", "3rd", "4th", "5th"]
-	var txt := "%s PLACE!" % names[clamp(finish_rank - 1, 0, 4)]
-	if player.best_lap >= 0.0:
-		txt += "\nBest lap: %.2fs" % player.best_lap
-	txt += "\nTotal: %.2fs" % player.total_time
-	txt += "\n\nPress SPACE or tap to race again"
-	result_lbl.text = txt
-	result_lbl.visible = true
+	# the result card and the CONTINUE button are drawn by the painter now; the
+	# old result_lbl dump is gone, it collided with everything on a phone
 	count_lbl.visible = false
+	result_lbl.visible = false
 
 # ============================================================
 #  Camera
@@ -2690,22 +2697,22 @@ func after_finish(won: bool) -> void:
 	var place: int = clampi(finish_rank - 1, 0, PRIZE.size() - 1)
 	var prize: int = int(PRIZE[place])
 	add_money(prize)
-	commit_lap_best()
-	# No outro dialogue: finishing goes straight to the garage, where the
-	# prize money and the next chapter are already waiting.
+	# No outro dialogue, but not straight to the garage either: the result card
+	# is the beat that tells you what you just did. It captures its own numbers
+	# here and opens the garage when the player taps CONTINUE.
+	capture_result()
 	if won:
 		var chapters: Array = STORY["chapters"]
 		chapter_index = mini(chapter_index + 1, chapters.size() - 1)
 	save_career()
-	open_garage()
 
 
 ## Best-lap bookkeeping has to happen before the dialogue so the garage
 ## and the result card agree.
-func commit_lap_best() -> void:
+func commit_lap_best() -> bool:
 	var ch := current_chapter()
 	if player == null or player.best_lap < 0.0:
-		return
+		return false
 	var best: Dictionary = career.get("best_lap", {})
 	var key: String = str(ch["id"])
 	var old: float = float(best.get(key, 1e9))
@@ -2714,7 +2721,10 @@ func commit_lap_best() -> void:
 		career["best_lap"] = best
 		add_money(25000)   # lap record bonus
 		flash("NEW LAP RECORD  +%s" % format_money(25000), 1.4)
+		save_career()
+		return true
 	save_career()
+	return false
 var cam_override := false
 var _built_chapter := -1
 
@@ -3593,6 +3603,168 @@ func tick_money(delta: float) -> void:
 		_money_pop_t = maxf(0.0, _money_pop_t - delta)
 	if _garage_msg_t > 0.0:
 		_garage_msg_t = maxf(0.0, _garage_msg_t - delta)
+
+
+# ------------------------------------------------------------ results card
+## Finishing a race used to dump plain text on the screen and then drop the
+## player into the garage mid-frame, so what you actually saw was the garage
+## painter with a stray "Best lap:" caption on top of it. A race you just won
+## is the one moment an arcade racer is allowed to show off: this is a proper
+## card with the finishing position, the split to the car ahead, your lap, and
+## the prize, and it is the thing you tap to continue.
+var result_rect := Rect2()
+var _result_shown_t := 0.0
+var _result_place := 1
+var _result_prize := 0
+var _result_gap := -1.0          # seconds behind the winner, -1 = you won
+var _result_best := -1.0
+var _result_total := 0.0
+var _result_new_best := false
+
+
+func capture_result() -> void:
+	# Labels are siblings drawn after the painter, so the speed readout used to
+	# sit on the tarmac outside the result card. Hide the race furniture.
+	for l: Label in [speed_lbl, lap_lbl, pos_lbl, time_lbl, result_lbl, count_lbl, flash_lbl]:
+		if l != null:
+			l.visible = false
+	_result_place = finish_rank
+	_result_prize = int(PRIZE[clampi(finish_rank - 1, 0, PRIZE.size() - 1)])
+	_result_best = player.best_lap if player != null else -1.0
+	_result_total = player.total_time if player != null else 0.0
+	_result_new_best = commit_lap_best()
+	# split to the car directly ahead: the number that tells you whether the
+	# race was close or a walkover
+	_result_gap = -1.0
+	if _result_place > 1:
+		var order := cars.duplicate()
+		order.sort_custom(func(a, b):
+			if a.lap != b.lap:
+				return a.lap > b.lap
+			return a.prog > b.prog)
+		for i in order.size():
+			var c: CarState = order[i]
+			if c.is_player and i > 0:
+				var ahead: CarState = order[i - 1]
+				if ahead.total_time > 0.0 and player.total_time > 0.0:
+					_result_gap = player.total_time - ahead.total_time
+				break
+	_result_shown_t = 0.0
+
+
+func draw_results(c: Control) -> void:
+	if player == null:
+		return
+	var vp: Vector2 = c.get_viewport_rect().size
+	var s := minf(vp.x, vp.y) / 720.0
+	var f: Font = ThemeDB.fallback_font
+	var t: float = clampf(_result_shown_t / 0.35, 0.0, 1.0)
+	var names := ["1st", "2nd", "3rd", "4th", "5th"]
+	var w := minf(640.0 * s, vp.x * 0.90)
+	# Height from the content, and computed from the SAME numbers the rows use,
+	# so the button can never land on top of them. The first attempt shrunk the
+	# box to a guessed constant and the CONTINUE button sat on the prize row.
+	var head_h := 54.0
+	var sub_h := 30.0
+	var rows_top := 46.0
+	var row_h := 34.0
+	var rows_n := 3.0
+	var best_h := 30.0 if _result_new_best else 0.0
+	var btn_h := 62.0
+	var pad_top := 22.0
+	var pad_bot := 26.0
+	var content_h := head_h + sub_h + rows_top + row_h * rows_n + best_h + btn_h + pad_top + pad_bot
+	var h := minf(content_h * s, vp.y * 0.86)
+	var box := Rect2(vp.x * 0.5 - w * 0.5, vp.y * 0.5 - h * 0.5, w, h)
+	# slide + fade in, because a card that appears instantly reads as a glitch
+	box.position.y += (1.0 - t) * 26.0 * s
+	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.02, 0.05, 0.62 * t))
+	c.draw_rect(box.grow(3.0 * s), Color(0.0, 0.0, 0.0, 0.65 * t))
+	c.draw_rect(box, Color(0.04, 0.05, 0.09, 0.94 * t))
+	# a colour band across the top: gold for a win, steel for anything else
+	var band: Color = Color(1.0, 0.78, 0.18) if _result_place == 1 else Color(0.55, 0.68, 0.85)
+	c.draw_rect(Rect2(box.position, Vector2(box.size.x, 6.0 * s)), band)
+	var y := box.position.y + 54.0 * s
+	var head := "%s PLACE" % names[clampi(_result_place - 1, 0, 4)]
+	c.draw_string(f, Vector2(box.position.x, y), head, HORIZONTAL_ALIGNMENT_CENTER,
+		box.size.x, int(52.0 * s), band)
+	y += 30.0 * s
+	# The split line has to be true for every outcome. It used to claim "clear
+	# of the field" on a 2nd place whenever the gap could not be computed,
+	# which is the sort of small lie that makes a results screen feel fake.
+	var sub := ""
+	if _result_place == 1:
+		var margin := _margin_to_second()
+		sub = "clear of the field by %.2fs" % margin if margin > 0.0 else "race won"
+	else:
+		if _result_gap >= 0.0:
+			sub = "%.2fs behind the car ahead" % _result_gap
+		else:
+			sub = "finished %s of %d" % [names[clampi(_result_place - 1, 0, 4)], cars.size()]
+	c.draw_string(f, Vector2(box.position.x, y), sub, HORIZONTAL_ALIGNMENT_CENTER,
+		box.size.x, int(19.0 * s), Color(0.82, 0.88, 1.0, 0.9 * t))
+	# ---- stat rows
+	y += 46.0 * s
+	var best_txt := "%.2fs" % _result_best if _result_best >= 0.0 else "--"
+	var rows := [
+		["BEST LAP", best_txt],
+		["RACE TIME", "%.2fs" % _result_total],
+		["PRIZE", "+" + format_money(_result_prize)],
+	]
+	var left: float = box.position.x + 40.0 * s
+	var right: float = box.end.x - 40.0 * s
+	for r: Array in rows:
+		c.draw_string(f, Vector2(left, y), str(r[0]), HORIZONTAL_ALIGNMENT_LEFT, -1,
+			int(19.0 * s), Color(0.62, 0.70, 0.85, 0.95 * t))
+		var col := Color(1, 1, 1, t)
+		if str(r[0]) == "PRIZE":
+			col = Color(0.35, 1.0, 0.55, t)
+		c.draw_string(f, Vector2(right - 260.0 * s, y), str(r[1]), HORIZONTAL_ALIGNMENT_RIGHT,
+			260.0 * s, int(22.0 * s), col)
+		y += 34.0 * s
+	if _result_new_best:
+		y += 4.0 * s
+		c.draw_string(f, Vector2(box.position.x, y), "NEW BEST LAP", HORIZONTAL_ALIGNMENT_CENTER,
+			box.size.x, int(17.0 * s), Color(1.0, 0.85, 0.30, (0.6 + 0.4 * sin(menu_t * 6.0)) * t))
+		y += 26.0 * s
+	# ---- continue button, thumb-sized
+	var bw := minf(300.0 * s, box.size.x * 0.7)
+	var bh := 62.0 * s
+	result_rect = Rect2(box.position.x + box.size.x * 0.5 - bw * 0.5,
+		box.end.y - bh - 26.0 * s, bw, bh)
+	c.draw_rect(result_rect, Color(1.0, 0.55, 0.10, 0.92 * t))
+	c.draw_rect(result_rect, Color(1, 1, 1, 0.55 * t), false, 2.0 * s)
+	c.draw_string(f, result_rect.position + Vector2(0, bh * 0.5 + 11.0 * s), "CONTINUE",
+		HORIZONTAL_ALIGNMENT_CENTER, bw, int(26.0 * s), Color(0.06, 0.05, 0.04, t))
+
+
+func _margin_to_second() -> float:
+	if player == null:
+		return 0.0
+	var best := -1.0
+	for c: CarState in cars:
+		if c.is_player:
+			continue
+		if c.total_time > 0.0 and (best < 0.0 or c.total_time < best):
+			best = c.total_time
+	if best < 0.0 or player.total_time <= 0.0:
+		return 0.0
+	return best - player.total_time
+
+
+func tick_results(delta: float) -> void:
+	_result_shown_t += delta
+
+
+## CONTINUE from the result card. The garage is the next beat in every arcade
+## racer for a reason: it is where the prize money you just earned can be spent
+## on the car that has to win the next chapter.
+func leave_results() -> void:
+	# a tap on the card before it has finished sliding in should not fire by
+	# accident: the same thumb that crossed the line is still on the screen
+	if _result_shown_t < 0.35:
+		return
+	open_garage()
 
 
 # ------------------------------------------------------------ garage screen

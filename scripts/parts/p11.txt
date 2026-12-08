@@ -33,20 +33,25 @@ func _input(event: InputEvent) -> void:
 				if state == GState.MENU:
 					begin_story()
 				elif state == GState.FINISH:
-					restart()
+					leave_results()
 			KEY_ENTER, KEY_R:
 				if state == GState.FINISH:
-					restart()
+					leave_results()
 	if event is InputEventMouseButton and event.pressed:
 		if state == GState.MENU:
 			begin_story()
 		elif state == GState.FINISH:
-			restart()
+			# only the CONTINUE button counts. Any tap used to restart the race
+			# outright, so a thumb still on the throttle at the finish line
+			# wiped the result card before it could be read.
+			if result_rect.has_point(event.position):
+				leave_results()
 	if event is InputEventScreenTouch:
 		if state == GState.MENU:
 			begin_story()
 		elif state == GState.FINISH:
-			restart()
+			if event.pressed and result_rect.has_point(event.position):
+				leave_results()
 		else:
 			handle_touch(event.index, event.pressed, event.position)
 	if event is InputEventScreenDrag:
