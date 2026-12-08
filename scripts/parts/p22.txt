@@ -1540,6 +1540,11 @@ func show_boot_message(title: String, sub: String, hint: String) -> void:
 
 
 func _show_loading(what: String) -> void:
+	# Never over a live race HUD. The in-race world build used to re-show the
+	# boot caption, which left "bringing out the cars..." printed through the
+	# countdown on a phone: indistinguishable from a stuck loading screen.
+	if state != GState.MENU and state != GState.GARAGE:
+		return
 	if hint_lbl != null:
 		var pct := int(round(float(_boot_stage) / float(BOOT_STAGES) * 100.0))
 		hint_lbl.text = "%s...  %d%%" % [what, pct]
@@ -1550,8 +1555,11 @@ func _show_loading(what: String) -> void:
 ## progress always looks like loading rather than like a frozen game.
 func hide_loading() -> void:
 	if hint_lbl != null:
-		hint_lbl.text = ""
-		hint_lbl.visible = false
+		# restore the tagline rather than blanking it: the caption shares this
+		# label with the menu, so leaving it empty blanked the menu on the way
+		# back from a race
+		hint_lbl.text = default_hint()
+		hint_lbl.visible = state == GState.MENU
 
 
 ## Puts the menu into its finished state once the world exists.
@@ -1563,7 +1571,7 @@ func start_menu_intro() -> void:
 		sub_lbl.text = "K A M P A L A"
 		sub_lbl.visible = true
 	if hint_lbl != null:
-		hint_lbl.text = "The fastest way out of Katwe is sideways"
+		hint_lbl.text = default_hint()
 		hint_lbl.visible = true
 	state = GState.MENU
 	state_t = 0.0

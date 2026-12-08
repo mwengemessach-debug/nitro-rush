@@ -618,6 +618,11 @@ func build_hud() -> void:
 	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	painter.paint_cb = Callable(self, "hud_paint")
 	add_child(painter)
+	# The canvas painter must stay at the back of the tree: every Label is a
+	# sibling added after it, so a label drawn on top wins. _show_loading()
+	# re-shows hint_lbl during the in-race world build, which put the boot text
+	# ("bringing out the cars...") straight through the race HUD on a phone.
+	set_meta("painter_z", true)
 
 	# A Label with no size clips its own text. These two used a CENTER_TOP
 	# anchor but never set width or alignment, which left them a zero-width
@@ -632,7 +637,7 @@ func build_hud() -> void:
 	sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub_lbl.position.y = 220
 	add_child(sub_lbl)
-	hint_lbl = make_label("The fastest way out of Katwe is sideways", 22, Color(1, 1, 1, 0.80))
+	hint_lbl = make_label(default_hint(), 22, Color(1, 1, 1, 0.80))
 	hint_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_lbl.position.y = 330
@@ -692,6 +697,13 @@ func hud_paint(c: Control) -> void:
 			draw_drift_chain(c)
 			draw_boost_vignette(c)
 		draw_money_pop(c)
+
+
+## The menu tagline. One place, because the boot caption reuses hint_lbl and
+## used to leave its last percentage on the menu.
+func default_hint() -> String:
+	var d: Dictionary = DISTRICTS.get(str(current_chapter().get("district", "katwe")), DISTRICTS["katwe"])
+	return str(d.get("blurb", "The fastest way out of Katwe is sideways"))
 
 ## ONE authoritative HUD size. Drawing uses the painter's rect; hit-testing
 ## used to ask the Viewport for get_visible_rect().size independently, and with
@@ -1020,6 +1032,10 @@ func start_race() -> void:
 	title_lbl.visible = false
 	sub_lbl.visible = false
 	hint_lbl.visible = false
+	# the loading caption is hint_lbl now; restore the tagline so the next visit
+	# to the menu does not show the last boot percentage
+	if hint_lbl != null:
+		hint_lbl.text = default_hint()
 	result_lbl.visible = false
 	for c in cars:
 		c.lap_armed = false
@@ -6288,6 +6304,11 @@ func show_boot_message(title: String, sub: String, hint: String) -> void:
 
 
 func _show_loading(what: String) -> void:
+	# Never over a live race HUD. The in-race world build used to re-show the
+	# boot caption, which left "bringing out the cars..." printed through the
+	# countdown on a phone: indistinguishable from a stuck loading screen.
+	if state != GState.MENU and state != GState.GARAGE:
+		return
 	if hint_lbl != null:
 		var pct := int(round(float(_boot_stage) / float(BOOT_STAGES) * 100.0))
 		hint_lbl.text = "%s...  %d%%" % [what, pct]
@@ -6298,8 +6319,11 @@ func _show_loading(what: String) -> void:
 ## progress always looks like loading rather than like a frozen game.
 func hide_loading() -> void:
 	if hint_lbl != null:
-		hint_lbl.text = ""
-		hint_lbl.visible = false
+		# restore the tagline rather than blanking it: the caption shares this
+		# label with the menu, so leaving it empty blanked the menu on the way
+		# back from a race
+		hint_lbl.text = default_hint()
+		hint_lbl.visible = state == GState.MENU
 
 
 ## Puts the menu into its finished state once the world exists.
@@ -6311,7 +6335,7 @@ func start_menu_intro() -> void:
 		sub_lbl.text = "K A M P A L A"
 		sub_lbl.visible = true
 	if hint_lbl != null:
-		hint_lbl.text = "The fastest way out of Katwe is sideways"
+		hint_lbl.text = default_hint()
 		hint_lbl.visible = true
 	state = GState.MENU
 	state_t = 0.0

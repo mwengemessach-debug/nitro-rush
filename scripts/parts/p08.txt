@@ -47,3 +47,8 @@ func build_hud() -> void:
 	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	painter.paint_cb = Callable(self, "hud_paint")
 	add_child(painter)
+	# The canvas painter must stay at the back of the tree: every Label is a
+	# sibling added after it, so a label drawn on top wins. _show_loading()
+	# re-shows hint_lbl during the in-race world build, which put the boot text
+	# ("bringing out the cars...") straight through the race HUD on a phone.
+	set_meta("painter_z", true)

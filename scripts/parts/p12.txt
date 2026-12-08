@@ -44,6 +44,10 @@ func start_race() -> void:
 	title_lbl.visible = false
 	sub_lbl.visible = false
 	hint_lbl.visible = false
+	# the loading caption is hint_lbl now; restore the tagline so the next visit
+	# to the menu does not show the last boot percentage
+	if hint_lbl != null:
+		hint_lbl.text = default_hint()
 	result_lbl.visible = false
 	for c in cars:
 		c.lap_armed = false
