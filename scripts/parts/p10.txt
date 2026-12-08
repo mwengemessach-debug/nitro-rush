@@ -152,6 +152,14 @@ func draw_gate_marker(c: Control) -> void:
 	var py := 34.0 * sc
 	if at.y > safe_bot - 26.0 * sc:
 		py = -26.0 * sc
+	# the pill is wider than the point it marks, so keeping the anchor out of
+	# the dial is not enough: the device frame caught "BOOST 8 m" half printed
+	# under it. Compare the pill's own width and slide it clear.
+	var half_w := 74.0 * sc
+	var pill_y: float = at.y + py
+	if at.x + half_w > dial.position.x and pill_y > dial.position.y - 24.0 * sc \
+			and pill_y < dial.end.y + 24.0 * sc:
+		at.x = maxf(margin + half_w, dial.position.x - half_w - 10.0 * sc)
 	_pill_text(c, at + Vector2(0.0, py), "BOOST %d m" % int(best_gap), int(15.0 * sc), col)
 
 
