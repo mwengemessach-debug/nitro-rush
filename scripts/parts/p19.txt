@@ -882,7 +882,14 @@ var _minimap_reserve := 0.0
 func layout_hud(vp: Vector2) -> void:
 	_hud_vp = vp
 	_touch_vp = vp
-	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	# the button rects must be current before any HUD readout is placed relative
+	# to them, otherwise the first frame places labels against an empty dict and
+	# they never get corrected (layout_hud only reruns on a size change)
+	if touch_ui_active():
+		layout_buttons(vp)
+	# Scale off the short side. Deriving it from height alone made every readout
+	# three times its intended size the moment the phone was upright.
+	var s := clampf(minf(vp.x, vp.y) / 720.0, 0.7, 2.4)
 	# The scale above follows the SHORT side of the screen, which is right for
 	# every HUD readout pinned to a corner. Full-width captions are different:
 	# a 20:9 phone is 1600 px wide at that height, and a 74 px * 2.2 title is
@@ -908,9 +915,20 @@ func layout_hud(vp: Vector2) -> void:
 			x = maxf(pad, vp.x - spd_w - pad)
 		_minimap_reserve = reserve
 		speed_lbl.position = Vector2(x, vp.y - 62.0 * s - 12.0 * s)
+		# With the touch overlay up the dial already reads speed, and the text
+		# label underneath it landed on the DRIFT pedal. Same number twice was
+		# never earning its space; on a phone it does not fit at all.
+		speed_lbl.visible = not touch_ui_active()
 	if lap_lbl != null:
 		lap_lbl.add_theme_font_size_override("font_size", int(24.0 * s))
-		lap_lbl.position = Vector2(pad, vp.y - 56.0 * s)
+		var lap_y := vp.y - 56.0 * s
+		if touch_ui_active():
+			# lift it above the steering pad instead of printing it through it
+			var top := vp.y
+			for key in btn_rects:
+				top = minf(top, (btn_rects[key] as Rect2).position.y)
+			lap_y = minf(lap_y, top - 34.0 * s)
+		lap_lbl.position = Vector2(pad, lap_y)
 	if pos_lbl != null:
 		pos_lbl.add_theme_font_size_override("font_size", int(28.0 * s))
 		pos_lbl.position = Vector2(pad, pad)

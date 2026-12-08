@@ -747,12 +747,23 @@ func layout_buttons_upright(vp: Vector2, s: float) -> void:
 	btn_rects["NITRO"] = Rect2(gap * 3.0 + ped_w * 2.0, ped_y, ped_w, ped_h)
 
 
+## Set by the screenshot tool so the touch overlay can be judged on a desktop
+## render at phone proportions.
+var force_touch_ui := false
+
+
+## True when the on-screen control overlay is being drawn. HUD readouts that
+## would land on a pedal consult this instead of guessing.
+func touch_ui_active() -> bool:
+	return force_touch_ui or DisplayServer.is_touchscreen_available()
+
+
 func draw_touch_buttons(c: Control) -> void:
-	if not DisplayServer.is_touchscreen_available():
+	if not touch_ui_active():
 		return
 	var vp := touch_space()
 	layout_buttons(vp)
-	var s := vp.y / 720.0
+	var s := minf(vp.x, vp.y) / 720.0
 	for key in btn_rects:
 		var r: Rect2 = btn_rects[key]
 		var held: bool = btn.get(key, false)
@@ -794,30 +805,40 @@ func draw_gate_marker(c: Control) -> void:
 	var behind := cam.is_position_behind(world)
 	var sp := cam.unproject_position(world)
 	var margin := 90.0 * sc
-	var on_screen := not behind and sp.x > margin and sp.x < vp.x - margin and sp.y > margin and sp.y < vp.y - margin
+	# the pointer has to stay in the part of the frame the touch controls do not
+	# own, otherwise it points at the gate from on top of the steering pad
+	var safe_bot := vp.y - margin
+	if touch_ui_active():
+		var ctl_top := vp.y
+		for key in btn_rects:
+			ctl_top = minf(ctl_top, (btn_rects[key] as Rect2).position.y)
+		safe_bot = minf(safe_bot, ctl_top - 34.0 * sc)
+	if safe_bot < margin + 60.0 * sc:
+		safe_bot = vp.y * 0.55
+	var on_screen := not behind and sp.x > margin and sp.x < vp.x - margin and sp.y > margin and sp.y < safe_bot
 	var col := Color(1.0, 0.80, 0.38)
 	if on_screen:
 		# already readable in the world: a small dark-backed distance tag under
 		# it. Bare orange text on an orange sky at this size disappears.
 		_pill_text(c, sp + Vector2(0.0, 26.0 * sc), "%d m" % int(best_gap), int(15.0 * sc), col)
 		return
-	# clamp the pointer to the frame and point it the way you have to look
-	var mid := vp * 0.5
-	var dir := (sp - mid)
+	# clamp the pointer into the safe box and point it the way you have to look
+	var dir := (sp - vp * 0.5)
 	if behind:
 		dir = Vector2(0.0, 1.0)
 	if dir.length_squared() < 1.0:
 		dir = Vector2(0.0, 1.0)
 	dir = dir.normalized()
-	var lim := Vector2(vp.x * 0.5 - margin, vp.y * 0.5 - margin)
-	var t_scale: float = minf(lim.x / maxf(absf(dir.x), 0.001), lim.y / maxf(absf(dir.y), 0.001))
-	var at: Vector2 = mid + dir * t_scale
+	var at := Vector2(clampf(sp.x, margin, vp.x - margin), clampf(sp.y, margin, safe_bot))
 	var ang := dir.angle()
 	var r := 13.0 * sc
 	for i in 3:
 		var a: float = ang + TAU / 3.0 * float(i)
 		c.draw_circle(at + Vector2(cos(a), sin(a)) * r * 0.42, r * 0.42, col)
-	_pill_text(c, at + Vector2(0.0, 34.0 * sc), "BOOST %d m" % int(best_gap), int(15.0 * sc), col)
+	var py := 34.0 * sc
+	if at.y > safe_bot - 26.0 * sc:
+		py = -26.0 * sc
+	_pill_text(c, at + Vector2(0.0, py), "BOOST %d m" % int(best_gap), int(15.0 * sc), col)
 
 
 ## Small centred label on a dark backing. The HUD sits over a sky that is
@@ -853,7 +874,16 @@ func draw_nitro_meter(c: Control, p: CarState) -> void:
 	var vp: Vector2 = c.get_viewport_rect().size
 	var s := vp.y / 720.0
 	var w := 400.0 * s
-	var r := Rect2(vp.x * 0.5 - w * 0.5, vp.y - 80.0 * s, w, 34.0 * s)
+	var bar_y := vp.y - 80.0 * s
+	if is_upright(vp):
+		# the steering pad owns the bottom strip in portrait, so the nitro bar
+		# goes directly above the pedal row instead of through the wheel
+		var top := vp.y
+		for key in btn_rects:
+			top = minf(top, (btn_rects[key] as Rect2).position.y)
+		bar_y = top - 56.0 * s
+		w = vp.x * 0.86
+	var r := Rect2(vp.x * 0.5 - w * 0.5, bar_y, w, 34.0 * s)
 	c.draw_rect(r.grow(3.0 * s), Color(0, 0, 0, 0.5))
 	var fill := Rect2(r.position, Vector2(r.size.x * clamp(p.nitro, 0.0, 1.0), r.size.y))
 	var col := Color(0.2, 0.8, 1.0)
@@ -1427,11 +1457,23 @@ func follow_camera(delta: float, fixed: bool) -> void:
 		# search: the camera is only a few segments behind the car, so this is
 		# two or three compares rather than nine on every frame
 		var ci := clampi(_cam_seg, 0, n_pts - 1)
-		var want_d := maxf(0.0, player.prog - back)
+		var want_d := fposmod(maxf(0.0, player.prog - back), track_len)
+		# walk the cached segment forward first (the car moves forward every
+		# frame), then back if the guess overshot. Walking only backwards pinned
+		# the camera at the start line for the whole race, which is exactly the
+		# kind of bug that looks like a graphics glitch.
 		var guard := 0
-		while guard < 24 and ci > 0 and cum[ci] > want_d:
+		while guard < 40 and ci < n_pts - 1 and cum[mini(ci + 1, n_pts - 1)] <= want_d:
+			ci += 1
+			guard += 1
+		guard = 0
+		while guard < 40 and ci > 0 and cum[ci] > want_d:
 			ci -= 1
 			guard += 1
+		# a lap wrap or a teleport leaves the guess nowhere near the answer: pay
+		# for the binary search rather than clamp against the wrong stretch
+		if absf(cum[ci] - want_d) > track_len * 0.2:
+			ci = index_at_distance(want_d)
 		_cam_seg = ci
 		var cen: Vector3 = track_pts[ci]
 		var off := cam.position - cen
@@ -3714,7 +3756,14 @@ var _minimap_reserve := 0.0
 func layout_hud(vp: Vector2) -> void:
 	_hud_vp = vp
 	_touch_vp = vp
-	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	# the button rects must be current before any HUD readout is placed relative
+	# to them, otherwise the first frame places labels against an empty dict and
+	# they never get corrected (layout_hud only reruns on a size change)
+	if touch_ui_active():
+		layout_buttons(vp)
+	# Scale off the short side. Deriving it from height alone made every readout
+	# three times its intended size the moment the phone was upright.
+	var s := clampf(minf(vp.x, vp.y) / 720.0, 0.7, 2.4)
 	# The scale above follows the SHORT side of the screen, which is right for
 	# every HUD readout pinned to a corner. Full-width captions are different:
 	# a 20:9 phone is 1600 px wide at that height, and a 74 px * 2.2 title is
@@ -3740,9 +3789,20 @@ func layout_hud(vp: Vector2) -> void:
 			x = maxf(pad, vp.x - spd_w - pad)
 		_minimap_reserve = reserve
 		speed_lbl.position = Vector2(x, vp.y - 62.0 * s - 12.0 * s)
+		# With the touch overlay up the dial already reads speed, and the text
+		# label underneath it landed on the DRIFT pedal. Same number twice was
+		# never earning its space; on a phone it does not fit at all.
+		speed_lbl.visible = not touch_ui_active()
 	if lap_lbl != null:
 		lap_lbl.add_theme_font_size_override("font_size", int(24.0 * s))
-		lap_lbl.position = Vector2(pad, vp.y - 56.0 * s)
+		var lap_y := vp.y - 56.0 * s
+		if touch_ui_active():
+			# lift it above the steering pad instead of printing it through it
+			var top := vp.y
+			for key in btn_rects:
+				top = minf(top, (btn_rects[key] as Rect2).position.y)
+			lap_y = minf(lap_y, top - 34.0 * s)
+		lap_lbl.position = Vector2(pad, lap_y)
 	if pos_lbl != null:
 		pos_lbl.add_theme_font_size_override("font_size", int(28.0 * s))
 		pos_lbl.position = Vector2(pad, pad)
@@ -4288,11 +4348,46 @@ func draw_speed_lines(c: Control) -> void:
 # ------------------------------------------------------------ tachometer
 ## Asphalt puts a tacho in the bottom corner; NFS puts speed there. This is a
 ## needle cluster with a redline that reads at a glance on a phone screen.
+## The tacho and the touch pedals were laid out independently and on a phone
+## they landed on top of each other: the speedo dial sat over the DRIFT button.
+## Both now derive from one place, and the dial is pinned into the corner that
+## the button layout leaves free rather than the one that looked good on a
+## desktop window.
+func tacho_radius(vp: Vector2) -> float:
+	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	return 62.0 * s
+
+
+func tacho_centre(vp: Vector2, r: float) -> Vector2:
+	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	if is_upright(vp):
+		# portrait: pinned bottom-left, above the steering row. Below the
+		# horizon line the frame is road, so the dial costs nothing there;
+		# floating it mid-screen put it over the one part of the picture the
+		# player is actually reading.
+		# stack it above the nitro bar, which sits above the pedals
+		var top := vp.y
+		for key in btn_rects:
+			top = minf(top, (btn_rects[key] as Rect2).position.y)
+		var bar_top: float = top - 56.0 * s - 34.0 * s
+		return Vector2(r + 16.0 * s, bar_top - r - 10.0 * s)
+	# landscape: the steering pad takes the bottom-left, the pedals the
+	# bottom-right. Sit the dial just above the pedals, hard against the edge.
+	var top := vp.y
+	for key in ["BRAKE", "DRIFT", "NITRO"]:
+		if btn_rects.has(key):
+			top = minf(top, (btn_rects[key] as Rect2).position.y)
+	var floor_y := top - r - 10.0 * s
+	if floor_y < r + 14.0 * s:
+		floor_y = vp.y * 0.5
+	return Vector2(vp.x - r - 14.0 * s, floor_y)
+
+
 func draw_tacho(c: Control, p: CarState) -> void:
 	var vp: Vector2 = c.get_viewport_rect().size
 	var s := clampf(vp.y / 720.0, 0.7, 2.4)
-	var r := 62.0 * s
-	var centre := Vector2(vp.x - r - 26.0 * s, vp.y - r - 26.0 * s)
+	var r := tacho_radius(vp)
+	var centre := tacho_centre(vp, r)
 	var top_speed: float = maxf(nitro_speed_of(), 1.0)
 	var frac: float = clampf(p.speed / top_speed, 0.0, 1.0)
 	var a0 := deg_to_rad(150.0)

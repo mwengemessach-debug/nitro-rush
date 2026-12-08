@@ -53,12 +53,23 @@ func layout_buttons_upright(vp: Vector2, s: float) -> void:
 	btn_rects["NITRO"] = Rect2(gap * 3.0 + ped_w * 2.0, ped_y, ped_w, ped_h)
 
 
+## Set by the screenshot tool so the touch overlay can be judged on a desktop
+## render at phone proportions.
+var force_touch_ui := false
+
+
+## True when the on-screen control overlay is being drawn. HUD readouts that
+## would land on a pedal consult this instead of guessing.
+func touch_ui_active() -> bool:
+	return force_touch_ui or DisplayServer.is_touchscreen_available()
+
+
 func draw_touch_buttons(c: Control) -> void:
-	if not DisplayServer.is_touchscreen_available():
+	if not touch_ui_active():
 		return
 	var vp := touch_space()
 	layout_buttons(vp)
-	var s := vp.y / 720.0
+	var s := minf(vp.x, vp.y) / 720.0
 	for key in btn_rects:
 		var r: Rect2 = btn_rects[key]
 		var held: bool = btn.get(key, false)
@@ -100,30 +111,40 @@ func draw_gate_marker(c: Control) -> void:
 	var behind := cam.is_position_behind(world)
 	var sp := cam.unproject_position(world)
 	var margin := 90.0 * sc
-	var on_screen := not behind and sp.x > margin and sp.x < vp.x - margin and sp.y > margin and sp.y < vp.y - margin
+	# the pointer has to stay in the part of the frame the touch controls do not
+	# own, otherwise it points at the gate from on top of the steering pad
+	var safe_bot := vp.y - margin
+	if touch_ui_active():
+		var ctl_top := vp.y
+		for key in btn_rects:
+			ctl_top = minf(ctl_top, (btn_rects[key] as Rect2).position.y)
+		safe_bot = minf(safe_bot, ctl_top - 34.0 * sc)
+	if safe_bot < margin + 60.0 * sc:
+		safe_bot = vp.y * 0.55
+	var on_screen := not behind and sp.x > margin and sp.x < vp.x - margin and sp.y > margin and sp.y < safe_bot
 	var col := Color(1.0, 0.80, 0.38)
 	if on_screen:
 		# already readable in the world: a small dark-backed distance tag under
 		# it. Bare orange text on an orange sky at this size disappears.
 		_pill_text(c, sp + Vector2(0.0, 26.0 * sc), "%d m" % int(best_gap), int(15.0 * sc), col)
 		return
-	# clamp the pointer to the frame and point it the way you have to look
-	var mid := vp * 0.5
-	var dir := (sp - mid)
+	# clamp the pointer into the safe box and point it the way you have to look
+	var dir := (sp - vp * 0.5)
 	if behind:
 		dir = Vector2(0.0, 1.0)
 	if dir.length_squared() < 1.0:
 		dir = Vector2(0.0, 1.0)
 	dir = dir.normalized()
-	var lim := Vector2(vp.x * 0.5 - margin, vp.y * 0.5 - margin)
-	var t_scale: float = minf(lim.x / maxf(absf(dir.x), 0.001), lim.y / maxf(absf(dir.y), 0.001))
-	var at: Vector2 = mid + dir * t_scale
+	var at := Vector2(clampf(sp.x, margin, vp.x - margin), clampf(sp.y, margin, safe_bot))
 	var ang := dir.angle()
 	var r := 13.0 * sc
 	for i in 3:
 		var a: float = ang + TAU / 3.0 * float(i)
 		c.draw_circle(at + Vector2(cos(a), sin(a)) * r * 0.42, r * 0.42, col)
-	_pill_text(c, at + Vector2(0.0, 34.0 * sc), "BOOST %d m" % int(best_gap), int(15.0 * sc), col)
+	var py := 34.0 * sc
+	if at.y > safe_bot - 26.0 * sc:
+		py = -26.0 * sc
+	_pill_text(c, at + Vector2(0.0, py), "BOOST %d m" % int(best_gap), int(15.0 * sc), col)
 
 
 ## Small centred label on a dark backing. The HUD sits over a sky that is
@@ -159,7 +180,16 @@ func draw_nitro_meter(c: Control, p: CarState) -> void:
 	var vp: Vector2 = c.get_viewport_rect().size
 	var s := vp.y / 720.0
 	var w := 400.0 * s
-	var r := Rect2(vp.x * 0.5 - w * 0.5, vp.y - 80.0 * s, w, 34.0 * s)
+	var bar_y := vp.y - 80.0 * s
+	if is_upright(vp):
+		# the steering pad owns the bottom strip in portrait, so the nitro bar
+		# goes directly above the pedal row instead of through the wheel
+		var top := vp.y
+		for key in btn_rects:
+			top = minf(top, (btn_rects[key] as Rect2).position.y)
+		bar_y = top - 56.0 * s
+		w = vp.x * 0.86
+	var r := Rect2(vp.x * 0.5 - w * 0.5, bar_y, w, 34.0 * s)
 	c.draw_rect(r.grow(3.0 * s), Color(0, 0, 0, 0.5))
 	var fill := Rect2(r.position, Vector2(r.size.x * clamp(p.nitro, 0.0, 1.0), r.size.y))
 	var col := Color(0.2, 0.8, 1.0)

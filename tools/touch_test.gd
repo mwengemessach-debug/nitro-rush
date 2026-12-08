@@ -52,6 +52,20 @@ func _process(_d: float) -> void:
 			var nitro: Rect2 = rects["NITRO"]
 			var brake: Rect2 = rects["BRAKE"]
 			var upright: bool = bool(main.call("is_upright", vp))
+			# The tacho dial must not sit over a control. It did on a real phone
+			# in the emulator, which is exactly the kind of thing a rect check
+			# for the buttons alone will never catch.
+			var tr: float = float(main.call("tacho_radius", vp))
+			var tc: Vector2 = main.call("tacho_centre", vp, tr)
+			var dial := Rect2(tc - Vector2(tr, tr), Vector2(tr, tr) * 2.0)
+			var clash := ""
+			for key: String in rects:
+				if dial.intersects(rects[key]):
+					clash = key
+			check(clash == "", "speed dial clears the touch controls at %s%s" % [tag, "" if clash == "" else " (over " + clash + ")"])
+			check(dial.position.x >= -0.5 and dial.position.y >= -0.5
+				and dial.end.x <= vp.x + 0.5 and dial.end.y <= vp.y + 0.5,
+				"speed dial is fully on screen at %s" % tag)
 			if upright:
 				# upright: steering is one row under the pedals, both thumbs down
 				check(left.get_center().y > nitro.get_center().y

@@ -214,11 +214,23 @@ func follow_camera(delta: float, fixed: bool) -> void:
 		# search: the camera is only a few segments behind the car, so this is
 		# two or three compares rather than nine on every frame
 		var ci := clampi(_cam_seg, 0, n_pts - 1)
-		var want_d := maxf(0.0, player.prog - back)
+		var want_d := fposmod(maxf(0.0, player.prog - back), track_len)
+		# walk the cached segment forward first (the car moves forward every
+		# frame), then back if the guess overshot. Walking only backwards pinned
+		# the camera at the start line for the whole race, which is exactly the
+		# kind of bug that looks like a graphics glitch.
 		var guard := 0
-		while guard < 24 and ci > 0 and cum[ci] > want_d:
+		while guard < 40 and ci < n_pts - 1 and cum[mini(ci + 1, n_pts - 1)] <= want_d:
+			ci += 1
+			guard += 1
+		guard = 0
+		while guard < 40 and ci > 0 and cum[ci] > want_d:
 			ci -= 1
 			guard += 1
+		# a lap wrap or a teleport leaves the guess nowhere near the answer: pay
+		# for the binary search rather than clamp against the wrong stretch
+		if absf(cum[ci] - want_d) > track_len * 0.2:
+			ci = index_at_distance(want_d)
 		_cam_seg = ci
 		var cen: Vector3 = track_pts[ci]
 		var off := cam.position - cen

@@ -152,11 +152,46 @@ func draw_speed_lines(c: Control) -> void:
 # ------------------------------------------------------------ tachometer
 ## Asphalt puts a tacho in the bottom corner; NFS puts speed there. This is a
 ## needle cluster with a redline that reads at a glance on a phone screen.
+## The tacho and the touch pedals were laid out independently and on a phone
+## they landed on top of each other: the speedo dial sat over the DRIFT button.
+## Both now derive from one place, and the dial is pinned into the corner that
+## the button layout leaves free rather than the one that looked good on a
+## desktop window.
+func tacho_radius(vp: Vector2) -> float:
+	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	return 62.0 * s
+
+
+func tacho_centre(vp: Vector2, r: float) -> Vector2:
+	var s := clampf(vp.y / 720.0, 0.7, 2.4)
+	if is_upright(vp):
+		# portrait: pinned bottom-left, above the steering row. Below the
+		# horizon line the frame is road, so the dial costs nothing there;
+		# floating it mid-screen put it over the one part of the picture the
+		# player is actually reading.
+		# stack it above the nitro bar, which sits above the pedals
+		var top := vp.y
+		for key in btn_rects:
+			top = minf(top, (btn_rects[key] as Rect2).position.y)
+		var bar_top: float = top - 56.0 * s - 34.0 * s
+		return Vector2(r + 16.0 * s, bar_top - r - 10.0 * s)
+	# landscape: the steering pad takes the bottom-left, the pedals the
+	# bottom-right. Sit the dial just above the pedals, hard against the edge.
+	var top := vp.y
+	for key in ["BRAKE", "DRIFT", "NITRO"]:
+		if btn_rects.has(key):
+			top = minf(top, (btn_rects[key] as Rect2).position.y)
+	var floor_y := top - r - 10.0 * s
+	if floor_y < r + 14.0 * s:
+		floor_y = vp.y * 0.5
+	return Vector2(vp.x - r - 14.0 * s, floor_y)
+
+
 func draw_tacho(c: Control, p: CarState) -> void:
 	var vp: Vector2 = c.get_viewport_rect().size
 	var s := clampf(vp.y / 720.0, 0.7, 2.4)
-	var r := 62.0 * s
-	var centre := Vector2(vp.x - r - 26.0 * s, vp.y - r - 26.0 * s)
+	var r := tacho_radius(vp)
+	var centre := tacho_centre(vp, r)
 	var top_speed: float = maxf(nitro_speed_of(), 1.0)
 	var frac: float = clampf(p.speed / top_speed, 0.0, 1.0)
 	var a0 := deg_to_rad(150.0)
