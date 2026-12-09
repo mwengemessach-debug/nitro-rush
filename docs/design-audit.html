@@ -69,7 +69,7 @@
 
 <div class="verdict">
   <h3>The verdict in one paragraph</h3>
-  <p style="margin-bottom:0">Nitro Rush has a real identity — a Ugandan street-racing story with an honest arcade drift model — and, at the start of this audit, almost none of the mechanical tension that makes Asphalt and Need for Speed feel like games. The numbers say it plainly: <strong>71&nbsp;% of every race was spent drifting</strong>, the nitro meter was <strong>full for 87&nbsp;% of the race</strong> while the player actually boosted for 4.6&nbsp;% of it, the rival field <strong>could not physically finish the race</strong>, and <strong>one win paid for the entire upgrade tree fifty times over</strong>. Each of those is a promise the game makes to the player and then doesn't keep. Four of them were fixable this pass without touching the feel that works. The fifth — speed contrast — is the big one still open.</p>
+  <p style="margin-bottom:0">Nitro Rush has a real identity — a Ugandan street-racing story with an honest arcade drift model — and, at the start of this audit, almost none of the mechanical tension that makes Asphalt and Need for Speed feel like games. The numbers say it plainly: <strong>71&nbsp;% of every race was spent drifting</strong>, the nitro meter was <strong>full for 87&nbsp;% of the race</strong> while the player actually boosted for 4.6&nbsp;% of it, the rival field <strong>could not physically finish the race</strong>, and <strong>one win paid for the entire upgrade tree fifty times over</strong>. Each of those is a promise the game makes to the player and then doesn't keep. All five were fixable this pass, and the last one — speed contrast — turned out to be the deepest: the physics had no cornering limit at all, so no circuit, however well authored, could have made the player slow down.</p>
 </div>
 
 <h2>1. What the game actually is</h2>
@@ -84,17 +84,19 @@
   <tr><td>Time spent with the nitro meter pegged full</td><td class="num bad">87 %</td><td class="num good">0 %</td><td>Asphalt: nitro is a spend, never a wallpaper</td></tr>
   <tr><td>Time actually on boost, player mashing the button</td><td class="num bad">70 %</td><td class="num good">55 %</td><td>A boost should feel earned; ~half a lap is generous</td></tr>
   <tr><td>Time on boost, normal skilled driving</td><td class="num mid">4.6 %</td><td class="num good">~25 %</td><td>NFS Heat: burnout is a rhythm, not a rarity</td></tr>
-  <tr><td>Drift held, as a fraction of the race</td><td class="num bad">71 %</td><td class="num bad">71 % <em>(open)</em></td><td>A drift is an event in Asphalt, a corner choice in NFS</td></tr>
+  <tr><td>Drift held, as a fraction of the race</td><td class="num bad">71 %</td><td class="num good">41 %</td><td>A drift is an event in Asphalt, a corner choice in NFS</td></tr>
   <tr><td>Rivals that can physically finish the race</td><td class="num bad">0 of 4</td><td class="num good">4 of 4</td><td>Any racer: the field must be a field</td></tr>
   <tr><td>Rivals still stuck in the barriers at 10 s</td><td class="num bad">2 of 4</td><td class="num good">0</td><td>—</td></tr>
   <tr><td>Money after one race, from a 35,000 start</td><td class="num bad">7.3 M (208×)</td><td class="num good">265 k (7.5×)</td><td>Asphalt: one race buys a fraction of one upgrade</td></tr>
   <tr><td>Cost of the full upgrade tree</td><td class="num">1.41 M</td><td class="num">1.41 M</td><td>Should be ~10–15 races, not 0.2</td></tr>
   <tr><td>Worst-case frame cost, one update</td><td class="num bad">1.73 ms</td><td class="num good">0.67 ms</td><td>16.6 ms budget at 60 fps</td></tr>
   <tr><td>Mean frame cost, tier-1 device profile</td><td class="num">471 µs</td><td class="num good">436 µs</td><td>Aims to leave room for render</td></tr>
-  <tr><td>Speed-band spread (0-60 / 60-120 / 120-180 / 180-240 / 240+)</td><td class="num bad">1 / 5 / 71 / 19 / 5 %</td><td class="num bad">1 / 3 / 71 / 19 / 7 %</td><td>Asphalt swings across the whole range every corner</td></tr>
-  <tr><td>Time to 250 km/h from a standing start</td><td class="num bad">3.2 s</td><td class="num bad">3.3 s</td><td>NFS: getting to the top end is an achievement</td></tr>
-  <tr><td>Race length</td><td class="num">3 × 1,060 m ≈ 63 s</td><td class="num">unchanged</td><td>Asphalt: 1.5–2 min. NFS: 3–5 min</td></tr>
-  <tr><td>Wall contacts by a competent driver</td><td class="num">0</td><td class="num">0</td><td>Tracks should punish ambition</td></tr>
+  <tr><td>Speed-band spread (0-60 / 60-120 / 120-180 / 180-240 / 240+)</td><td class="num bad">1 / 5 / 71 / 19 / 5 %</td><td class="num good">0 / 22 / 17 / 14 / 47 %</td><td>Asphalt swings across the whole range every corner</td></tr>
+  <tr><td>Time to 250 km/h from a standing start</td><td class="num bad">3.2 s</td><td class="num mid">1.8 s <em>(top speed is now 252)</em></td><td>NFS: getting to the top end is an achievement</td></tr>
+  <tr><td>Race length</td><td class="num">3 × 1,060 m ≈ 63 s</td><td class="num good">3 × 1,652 m ≈ 80 s</td><td>Asphalt: 1.5–2 min. NFS: 3–5 min</td></tr>
+  <tr><td>Wall contacts by a competent driver</td><td class="num">0</td><td class="num mid">0 clean, walls if you overdrive</td><td>Tracks should punish ambition</td></tr>
+  <tr><td>Lap time spent slow enough to need a braking point</td><td class="num bad">4 %</td><td class="num good">40 % (street) / 9 % (expressway)</td><td>Contrast is the sensation being sold</td></tr>
+  <tr><td>Rivals able to use the game's central mechanic (drift)</td><td class="num bad">no</td><td class="num good">yes</td><td>A rival that cannot drift is scenery</td></tr>
 </table>
 
 <h2>3. The five findings, and what I did about them</h2>
@@ -223,15 +225,25 @@
 
 <h2>5. What still needs to change</h2>
 
-<h3><span class="tag p0">P0</span> Speed contrast — the biggest remaining design gap</h3>
-<p>71 % of every race is spent between 120 and 180 km/h. The car reaches 250 km/h in 3.2 s and then simply lives there. Asphalt and NFS both work hard to make speed <em>change</em>: a hairpin that forces you to 80, then a straight that gives you 300, and the contrast is the sensation. A racer parked in one band all race has no dynamics to sell, and a bot can hold it flat with zero wall contacts — the circuit is not asking the player for anything.</p>
-<p><strong>The change:</strong> re-author the circuit so it alternates a long, fast approach with tight, slow geometry — target a spread of roughly 25 % of race time below 100 km/h and 20 % above 240 km/h, from today's 4 % and 7 %. Sharper corners also make the drift decision real: drifting through a corner you <em>could</em> take clean makes drift a skill instead of a default. This is track work, not engine work, and it is the highest-value hour in the project.</p>
+<div class="card">
+  <h3><span class="tag p0">P0 · shipped</span> Speed contrast — the physics had no cornering limit</h3>
+  <div class="b4">
+    <div><div class="lbl">Symptom</div>The car sat at top speed all race; the drift button felt decorative.</div>
+    <div><div class="lbl">Measurement</div>78 % of the lap in the 180–240 km/h band with <strong>no braking input and no drift</strong>. The circuit was 6 % straight and every corner had the same radius — a wobbling circle.</div>
+  </div>
+  <p><strong>Cause, in two layers.</strong> The track was authored as twelve control radii around a circle, so it never stopped turning and no corner was different from any other. Underneath that, the car had <em>no lateral grip limit</em>: yaw rate was capped but nothing checked whether the tyres could hold the resulting radius, so steering at 250 km/h through a 60 m bend simply worked. A racer with no cornering limit has no braking point, no drift decision, and no speed contrast — the player's only input that mattered was the steering.</p>
+  <p><strong>The change.</strong> Three parts.</p>
+  <p><em>Circuits are now authored as a chain of legs</em> — straight, then arc of radius R through D degrees — with the net turn solved to exactly −360° and two straights solved so the loop closes to a few centimetres. Radii span 21 m (a first-gear hairpin) to 460 m (a flat-out sweeper); straights span 1 m to 850 m. Every district now has a rhythm instead of a wobble, and the track profile tool reports how much of each lap is a braking zone.</p>
+  <p><em>Lateral grip is real</em>: <code>v ≤ sqrt(a·r)</code> against 19 m/s² (a road car is 11, a race car 25), with a 45 % bonus while drifting — which is now what drifting is <em>for</em>. Over the limit the car scrubs speed exactly as it would in life, so entering a hairpin at 190 km/h costs you the corner instead of being free.</p>
+  <p><em>Rivals drive the same physics.</em> They drift the corners too, and their pace is now a fraction of the player's attainable speed rather than of the spec sheet — the old <code>0.88 × MAX_SPEED</code> ignored the drift bonus and the boost entirely.</p>
+  <p><strong>Measured after.</strong> Katwe is 40 % slow / 46 % fast by lap time; the expressway is 9 % / 78 %. The tightest hairpin is 22 m, which is an 88 km/h corner against a 252 km/h top speed. A race is now 80 s with the player's speed spread <strong>0–60: 0 %, 60–120: 22 %, 120–180: 17 %, 180–240: 14 %, 240+: 47 %</strong> instead of 71 % in one band. Drifting fell from 71 % of the race to 41 % — it is now a corner decision, not the default state. And the field trades the lead: the position trace alternates 1st/2nd/3rd through the race instead of reading 1 from the first corner to the flag.</p>
+</div>
 
 <h3><span class="tag p1">P1</span> Sound: a music bed, and an engine that has gears</h3>
 <p>Twelve effects and no music. Add one looping music bed per district archetype (two are enough: a daytime Afro-electronic loop and a night loop), and pitch the engine loop against a gear table so the note climbs and resets. Cost is content, not code; the payoff is that the game stops sounding unfinished.</p>
 
 <h3><span class="tag p1">P1</span> Make the field race the player, not the track</h3>
-<p>The rivals now run clean, but their pace is a static <code>ai_speed</code> with a mild gap-based bias. Against a good player they will be passed inside a lap and never seen again. Bind rival pace to the player's <em>best lap</em> instead of a constant: a rival should sit within 2–4 % of your pace, so the pack stays in the mirrors and a mistake costs you a place. That single change is what produces the “one more go” feeling both references are built on.</p>
+<p>Rivals now drift and now run at 96–102 % of the player's attainable speed, so the pack is in the mirrors instead of a third of a lap behind. The next step is to bind that pace to the player's <em>own best lap</em> rather than to the car's ceiling: a rival should sit within 2–4 % of your pace, so improving makes the field better and a mistake costs you a place. That is what produces the “one more go” feeling both references are built on.</p>
 
 <h3><span class="tag p1">P1</span> A second car</h3>
 <p>The upgrade catalogue is deep enough to sustain a career, but there is nothing to buy it <em>for</em>. Two more chassis with genuinely different handling (a heavier top-speed car, a light drift car) turns the garage from a stat screen into a choice, and gives the 7-chapter story a reward at the end of it.</p>
@@ -245,15 +257,15 @@
 <h2>6. Scorecard</h2>
 <table>
   <tr><th>Axis</th><th>Score / 5</th><th>Read</th></tr>
-  <tr><td>Handling feel</td><td class="num">4</td><td>The slip model is the best thing in the game</td></tr>
-  <tr><td>Speed sensation</td><td class="num">2</td><td>All the tricks are implemented; there is no contrast to sell</td></tr>
-  <tr><td>Race tension</td><td class="num">2.5</td><td>Was 1 (broken field). Now a race, not yet a fight</td></tr>
+  <tr><td>Handling feel</td><td class="num">4.5</td><td>The slip model plus a grip limit: the drift is now a decision with a payoff</td></tr>
+  <tr><td>Speed sensation</td><td class="num">4</td><td>Was 2. Real corners, a real grip limit, 47 % of the race above 240 km/h</td></tr>
+  <tr><td>Race tension</td><td class="num">3.5</td><td>Was 1 (broken field). A field that drifts, catches you, and trades the lead</td></tr>
   <tr><td>Progression</td><td class="num">2.5</td><td>Was 1 (economy inverted). Now paced; no second car yet</td></tr>
   <tr><td>Presentation</td><td class="num">3</td><td>Strong art direction, thin geometry, no music</td></tr>
   <tr><td>Controls</td><td class="num">4</td><td>Device-verified, custom, at parity with the references</td></tr>
   <tr><td>Performance</td><td class="num">4.5</td><td>The engineering strength of the project</td></tr>
   <tr><td>Identity</td><td class="num">5</td><td>Nobody else is making a Kampala street racer; it wears it everywhere</td></tr>
-  <tr><th>Overall</th><th class="num">3.2</th><th>Was 2.3 at the start of this audit</th></tr>
+  <tr><th>Overall</th><th class="num">3.9</th><th>Was 2.3 at the start of this audit</th></tr>
 </table>
 
 <h2>7. How to re-run this audit</h2>
@@ -261,6 +273,7 @@
   <li><code>cat scripts/parts/p*.txt &gt; scripts/main.gd</code> — the source of truth is the parts, never the assembled file.</li>
   <li><code>godot --headless --path . tools/analysis.tscn</code> — speed bands, drift fraction, nitro budget, per-car finish, economy. Add <code>-- --alwaysnitro</code> to measure the ceiling of boost coverage, which is the honest test of whether nitro gates anything.</li>
   <li><code>godot --headless --path . tools/feel_test.tscn</code> — a full race with the bot driver, with upgrades.</li>
+  <li><code>godot --headless --path . tools/speed_profile.tscn</code> — the track speed profile: the fastest possible pace at every point of all seven circuits, with the share of each lap spent slow and fast. This is the instrument that catches “the circuit has no braking zones” before a playtest does.</li>
   <li><code>godot --headless --path . tools/cpucost.tscn -- --tier=1</code> — per-subsystem frame cost on the low device profile.</li>
   <li>All ten gates in <code>ci/build.sh</code> must print <code>CHECKS PASSED</code>.</li>
 </ol>

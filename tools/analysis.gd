@@ -36,7 +36,10 @@ func _ready() -> void:
 	main.set("cloud_enabled", false)
 	add_child(main)
 	main.set("cam_override", true)
-	main.set("chapter_index", chapter)
+	# NOTE: do NOT poke chapter_index here. Setting it after the scene is in the
+	# tree rebuilds the circuit underneath cars that were already placed, which
+	# leaves the field welded to the start line -- the harness then measures a
+	# stationary car for 40,000 frames and reports a 90% low-speed race.
 
 func _process(delta: float) -> void:
 	frame += 1
@@ -63,7 +66,11 @@ func _process(delta: float) -> void:
 		return
 	_measure(p, delta)
 	_drive(p)
-	if frame > 12000:
+	# stop measuring the moment the race is done: the car coasts to a halt at
+	# the flag and every one of those stationary frames used to be counted as
+	# "driving at 0-60 km/h", which is how this harness once reported an 85%
+	# low-speed race that had actually been driven at 180.
+	if int(main.get("state")) == 3 or frame > 40000:
 		_report()
 		get_tree().quit()
 
@@ -99,18 +106,51 @@ func _measure(p: Variant, _delta: float) -> void:
 	if frame % 60 == 0:
 		pos_hist.append(int(main.get("finish_rank")))
 
+## The test driver. Deliberately modelled on what a competent human does, not
+## on a racing-line solver: brake for the corner that is 45 m away, drift
+## through anything tighter than a sweeper, and aim INSIDE the corner while the
+## car is sliding -- a drifting car's momentum lags its nose, so aiming at the
+## centre line while sideways puts you in the barrier, which is exactly what a
+## player discovers in their first lap.
 func _drive(p: Variant) -> void:
 	var speed := float(p.speed)
 	var prog := float(p.prog)
-	var pt: Vector3 = main.call("point_at_distance", prog + maxf(14.0, speed * 0.62))
-	var want := atan2(pt.x - (p.pos as Vector3).x, pt.z - (p.pos as Vector3).z)
+	var tan_a: Array = main.get("track_tan")
+	var n_pts: int = tan_a.size()
+	var seg_len: float = float(main.get("track_len")) / float(n_pts)
+	var lat: float = float(main.call("lat_grip"))
+	var drift := bend_ahead(tan_a, int(p.seg), 7, seg_len)
+	var entry := bend_ahead(tan_a, int(main.call("index_at_distance", prog + 45.0)), 6, seg_len)
+	# entry speed from the corner ahead, drift speed from the corner underfoot
+	var v_entry: float = sqrt(lat * maxf(seg_len * 6.0 / maxf(entry, 0.0001), 1.0))
+	var v_here: float = sqrt(lat * 1.45 * maxf(seg_len * 7.0 / maxf(drift, 0.0001), 1.0))
+	main.btn["BRAKE"] = speed > v_entry * 1.06
+	main.btn["DRIFT"] = drift > 0.10 and speed > 14.0
+	# steering: aim down the road, pulled towards the inside of the corner by
+	# however far the car is currently sliding
+	var look: float = clampf(speed * 0.40, 10.0, 34.0)
+	var idx: int = int(main.call("index_at_distance", prog + look))
+	var target: Vector3 = main.call("point_at_distance", prog + look)
+	var right: Vector3 = main.call("right_of", idx)
+	var turn_sign: float = signf(float(main.call("angle_diff",
+		atan2(tan_a[(int(p.seg) + 7) % n_pts].x, tan_a[(int(p.seg) + 7) % n_pts].z),
+		atan2(tan_a[int(p.seg)].x, tan_a[int(p.seg)].z))))
+	target += right * (-turn_sign) * float(p.slip) * 22.0
+	var want := atan2(target.x - (p.pos as Vector3).x, target.z - (p.pos as Vector3).z)
 	var diff: float = main.call("angle_diff", want, float(p.heading))
-	var bend: float = absf(float(main.call("angle_bend", prog, 55.0)))
 	main.btn["<"] = diff < -0.02
 	main.btn[">"] = diff > 0.02
-	main.btn["DRIFT"] = bend > 0.24 and speed > 22.0
-	main.btn["NITRO"] = (float(p.nitro) > 0.05) if always_nitro else (bend < 0.06 and float(p.nitro) > 0.15)
-	main.btn["BRAKE"] = bend > 0.62 and speed > 46.0
+	# nitro on the straights only, which is where a human would use it
+	main.btn["NITRO"] = (float(p.nitro) > 0.05) if always_nitro else (drift < 0.06 and float(p.nitro) > 0.15)
+
+
+## Signed bend between a station and `step` segments later, in radians.
+func bend_ahead(tan_a: Array, idx: int, step: int, _seg_len: float) -> float:
+	var n: int = tan_a.size()
+	var a: Vector3 = tan_a[wrapi(idx, 0, n)]
+	var b: Vector3 = tan_a[wrapi(idx + step, 0, n)]
+	return absf(float(main.call("angle_diff", atan2(b.x, b.z), atan2(a.x, a.z))))
+
 
 func _report() -> void:
 	print("=== DESIGN ANALYSIS (chapter %d) ===" % chapter)

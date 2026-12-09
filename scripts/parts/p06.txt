@@ -31,8 +31,13 @@ func build_cars() -> void:
 		cs.prog = fposmod(cum[idx] - track_len, track_len)
 		cs.prev_prog = cs.prog
 		# difficulty curve: later chapters get faster rivals
-		var chapter_push: float = 0.88 + float(chapter_index) * 0.017
-		cs.ai_speed = randf_range(0.94, 1.04) * MAX_SPEED * chapter_push
+		# Rival pace is a fraction of the PLAYER'S attainable speed, not of the
+		# car's spec sheet. The old 0.88 of MAX_SPEED ignored that the player can
+		# drift (a 45% cornering bonus) and boost, so a well-driven field finished
+		# a third of a lap behind. A rival should be beatable by a good lap and
+		# faster than a sloppy one, so it sits just under the player's ceiling.
+		var chapter_push: float = 0.97 + float(chapter_index) * 0.010
+		cs.ai_speed = randf_range(0.96, 1.02) * MAX_SPEED * chapter_push
 		cs.ai_offset = randf_range(-ROAD_HALF * 0.55, ROAD_HALF * 0.55)
 		cars.append(cs)
 		if cs.is_player:

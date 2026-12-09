@@ -119,10 +119,16 @@ func upgrade_sky() -> void:
 			# the default 0.15 sky curve snaps from top colour to horizon colour
 			# in a hard band, which read as a storm ceiling over every circuit.
 			# Lift the top slightly and blend it out over a wide curve.
-			var sky_top: Color = (d["sky"] as Color).lerp(d["horizon"] as Color, 0.34)
+			# The top of the sky was the district sky colour pulled 34% of the
+			# way to the horizon colour, i.e. nearly the horizon colour, on a
+			# 0.48 curve: a third of every frame was a single flat value. Use the
+			# district's own deep sky tone at the top, hold the warm horizon
+			# band low and tight, and let a wider curve do the blend. One frame
+			# now has three values in it instead of one.
+			var sky_top: Color = (d["sky"] as Color).darkened(0.28)
 			mat.sky_top_color = sky_top
-			mat.sky_horizon_color = d["horizon"]
-			mat.sky_curve = 0.48
+			mat.sky_horizon_color = (d["horizon"] as Color).lerp(d["sky"] as Color, 0.12)
+			mat.sky_curve = 0.19
 			mat.ground_bottom_color = d["road"]
 			mat.ground_horizon_color = d["horizon"]
 			mat.sky_energy_multiplier = 1.0

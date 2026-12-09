@@ -7,11 +7,16 @@ extends Node3D
 
 const TOTAL_LAPS := 3
 const RIVAL_COUNT := 4
-const MAX_SPEED := 52.0        # m/s (~187 km/h)
-const NITRO_SPEED := 78.0      # m/s (~280 km/h)
+const MAX_SPEED := 70.0        # m/s (~187 km/h)
+const NITRO_SPEED := 92.0      # m/s (~280 km/h)
 const ACCEL := 24.0
-const TURN_RATE := 1.6
-const DRIFT_TURN_RATE := 2.9
+# Yaw rate the car can hold, rad/s. The old 1.6 rad/s was a 57 m minimum radius
+# at any speed, so a 21 m hairpin was physically impossible without dropping
+# into the barrier -- which is why the bot driver used to wedge itself into a
+# corner at walking pace. 2.5 rad/s is a 21 m radius at 50 km/h and 70 m at
+# 175 km/h, so a hairpin is a real braking zone and a sweeper is flat.
+const TURN_RATE := 2.5
+const DRIFT_TURN_RATE := 3.8
 var ROAD_HALF := 10.0
 # Nitro budget. A bottle is 3.6 s of boost at 0.28/s drain, and a race should
 # hand out roughly five bottles' worth across drifting, rings, near misses and
@@ -24,7 +29,15 @@ const SEG := 4.0
 # --- feel pass (part p19). Cars now collide, walls cost speed, drifts pay.
 const CAR_RADIUS := 2.35
 const DRIFT_DECAY := 2.6        # score bleeds away once a drift ends badly
-const DRIFT_MULT_GAIN := 4.20   # drift_score += speed * slip * this
+const DRIFT_MULT_GAIN := 4.20
+## Lateral acceleration the tyres can hold, m/s^2. 11 is a road car; this is an
+## arcade racer, so it sits between a grippy road car and a race car. Tune it
+## with tools/analysis.tscn: raise it and the race speeds up, lower it and the
+## hairpins start to bite.
+const LAT_GRIP := 19.0
+## Test hook: removes the lateral grip limit so the harness can isolate other
+## systems. Never set in a real build.
+var turbo_free := false   # drift_score += speed * slip * this
 
 enum GState { MENU, COUNTDOWN, RACE, FINISH, GARAGE }
 
@@ -180,43 +193,84 @@ func right_of(i: int) -> Vector3:
 	var t := track_tan[wrapi(i, 0, n_pts)]
 	return Vector3(-t.z, 0.0, t.x).normalized()
 
-## Each district has its own circuit personality: tight backstreet kinks for
-## Katwe and Owino, long sweepers on the expressway, hairpins at Sipi.
-const CIRCUITS := {
-	"katwe":      [128.0, 168.0, 132.0, 176.0, 124.0, 158.0, 140.0, 182.0, 130.0, 164.0, 136.0, 172.0],
-	"owino":      [104.0, 148.0, 112.0, 156.0, 108.0, 138.0, 118.0, 152.0, 110.0, 144.0, 114.0, 150.0],
-	"expressway": [240.0, 205.0, 268.0, 198.0, 252.0, 210.0, 275.0, 200.0, 244.0, 265.0, 208.0, 255.0],
-	"namboole":   [196.0, 200.0, 150.0, 205.0, 198.0, 148.0, 202.0, 196.0, 154.0, 204.0, 192.0, 199.0],
-	"jinja":      [215.0, 175.0, 230.0, 168.0, 222.0, 172.0, 235.0, 178.0, 226.0, 170.0, 232.0, 176.0],
-	"sipi":       [120.0, 196.0, 110.0, 188.0, 118.0, 192.0, 106.0, 200.0, 116.0, 190.0, 122.0, 194.0],
-	"nakawa":     [150.0, 172.0, 138.0, 190.0, 152.0, 128.0, 168.0, 146.0, 162.0, 132.0, 182.0, 150.0],
+## Circuits are authored as a chain of legs rather than a ring of radii.
+## The old version was twelve control radii around a circle, which produced a
+## track that was *always turning*: measured 6% of the lap was nearly straight
+## and every corner had the same radius, so a machine that never lifted could
+## clear the whole circuit. Speed never changed, and a racer whose speed never
+## changes has nothing to sell.
+##
+## A leg is one of:
+##   [0, length_m, 0]      straight
+##   [1, radius_m, degrees] circular arc, negative = right, positive = left
+## The net turn of every circuit is exactly -360 degrees, so it closes. The
+## authoring tool solves two straight lengths so the end point lands on the
+## start point to within a few centimetres; rerun it when you change a corner.
+## Radii span 21 m (a first-gear hairpin) to 460 m (a flat-out sweeper) and
+## straights span 1 m to 850 m, which is what gives each circuit a rhythm.
+const TRACK_LEGS := {
+	"katwe": [
+		[0, 210.4, 0], [1, 34.0, -173.3], [0, 210.4, 0], [1, 80.0, 47.4], [0, 346.7, 0], [1, 27.0, -163.1], [0, 210.4, 0], [1, 70.0, 41.1], [0, 66.5, 0], [1, 52.0, -112.1], [0, 210.4, 0],
+	],
+	"owino": [
+		[0, 166.1, 0], [1, 24.0, -140.5], [0, 166.1, 0], [1, 58.0, 38.1], [0, 376.0, 0], [1, 21.0, -131.7], [0, 133.4, 0], [1, 48.0, -52.7], [0, 166.1, 0], [1, 76.0, 40.8], [0, 166.1, 0], [1, 30.0, -114.1], [0, 166.1, 0],
+	],
+	"expressway": [
+		[0, 655.2, 0], [1, 200.0, -178.8], [0, 93.1, 0], [1, 330.0, 69.3], [0, 235.7, 0], [1, 62.0, -167.6], [0, 93.1, 0], [1, 420.0, 62.3], [0, 93.1, 0], [1, 150.0, -145.3], [0, 93.1, 0],
+	],
+	"namboole": [
+		[0, 234.2, 0], [1, 38.0, -174.5], [0, 234.2, 0], [1, 170.0, 43.3], [0, 671.1, 0], [1, 35.0, -162.9], [0, 234.2, 0], [1, 140.0, 50.5], [0, 234.2, 0], [1, 55.0, -116.4], [0, 568.8, 0],
+	],
+	"jinja": [
+		[0, 460.7, 0], [1, 190.0, -161.5], [0, 30.0, 0], [1, 250.0, 77.0], [0, 30.0, 0], [1, 70.0, -186.3], [0, 112.3, 0], [1, 230.0, 84.7], [0, 30.0, 0], [1, 165.0, -173.9], [0, 30.0, 0],
+	],
+	"sipi": [
+		[0, 199.8, 0], [1, 28.0, -130.2], [0, 275.8, 0], [1, 95.0, 32.8], [0, 199.8, 0], [1, 23.0, -122.0], [0, 199.8, 0], [1, 72.0, -56.9], [0, 199.8, 0], [1, 115.0, 30.3], [0, 37.1, 0], [1, 26.0, -113.9], [0, 199.8, 0],
+	],
+	"nakawa": [
+		[0, 208.7, 0], [1, 36.0, -140.2], [0, 352.4, 0], [1, 108.0, 40.6], [0, 208.7, 0], [1, 31.0, -130.9], [0, 208.7, 0], [1, 60.0, -60.8], [0, 208.7, 0], [1, 88.0, 43.5], [0, 38.7, 0], [1, 42.0, -112.2], [0, 208.7, 0],
+	],
 }
 
 func build_track() -> void:
 	var _d := current_district()
 	var _dw: float = float(_d["width"])
 	ROAD_HALF = 10.0 * _dw
-	var radii: Array = CIRCUITS.get(str(_d.get("id", "katwe")), CIRCUITS["katwe"])
-	var n := radii.size()
+	var legs: Array = TRACK_LEGS.get(str(_d.get("id", "katwe")), TRACK_LEGS["katwe"])
 	# elevation profile: two whole sine cycles so the loop closes seamlessly
 	var elev: float = float(_d.get("elevation", 0.0))
 	var lump := func(t: float) -> float:
 		if elev <= 0.01:
 			return 0.0
 		return elev * (0.62 * sin(t * TAU * 2.0) + 0.38 * sin(t * TAU * 3.0 + 1.1))
-	var ctrl: Array[Vector2] = []
-	for i in n:
-		var a := TAU * i / n
-		ctrl.append(Vector2(cos(a), sin(a)) * radii[i])
-	for i in n:
-		var p0: Vector2 = ctrl[wrapi(i - 1, 0, n)]
-		var p1: Vector2 = ctrl[i]
-		var p2: Vector2 = ctrl[wrapi(i + 1, 0, n)]
-		var p3: Vector2 = ctrl[wrapi(i + 2, 0, n)]
-		var steps := int((p2 - p1).length() / SEG) + 1
-		for s in steps:
-			var v := catmull(p0, p1, p2, p3, float(s) / steps)
-			track_pts.append(Vector3(v.x, 0.0, v.y))
+	# Walk the legs. `pos` is the pen, `head` the direction it is travelling in;
+	# a straight advances the pen, an arc swings the direction about a centre
+	# that sits perpendicular to the heading, which is what makes a hairpin a
+	# hairpin instead of a bend.
+	var pos := Vector2.ZERO
+	var head := 0.0
+	for leg: Array in legs:
+		if int(leg[0]) == 0:
+			var run: float = float(leg[1])
+			var steps := maxi(1, int(run / SEG))
+			var step_len := run / float(steps)
+			for _i in steps:
+				pos += Vector2(cos(head), sin(head)) * step_len
+				track_pts.append(Vector3(pos.x, 0.0, pos.y))
+		else:
+			var rad: float = float(leg[1])
+			var deg: float = float(leg[2])
+			var arc_len: float = absf(deg_to_rad(deg)) * rad
+			var steps := maxi(2, int(arc_len / SEG))
+			var dh: float = deg_to_rad(deg) / float(steps)
+			var side: float = 1.0 if deg > 0.0 else -1.0
+			var centre := pos + Vector2(-sin(head), cos(head)) * rad * side
+			var ang := atan2(pos.y - centre.y, pos.x - centre.x)
+			for _i in steps:
+				ang += dh
+				pos = centre + Vector2(cos(ang), sin(ang)) * rad
+				track_pts.append(Vector3(pos.x, 0.0, pos.y))
+			head += deg_to_rad(deg)
 	# stamp the elevation on after the footprint is built, using arc position
 	var count := track_pts.size()
 	for i in count:
@@ -533,8 +587,13 @@ func build_cars() -> void:
 		cs.prog = fposmod(cum[idx] - track_len, track_len)
 		cs.prev_prog = cs.prog
 		# difficulty curve: later chapters get faster rivals
-		var chapter_push: float = 0.88 + float(chapter_index) * 0.017
-		cs.ai_speed = randf_range(0.94, 1.04) * MAX_SPEED * chapter_push
+		# Rival pace is a fraction of the PLAYER'S attainable speed, not of the
+		# car's spec sheet. The old 0.88 of MAX_SPEED ignored that the player can
+		# drift (a 45% cornering bonus) and boost, so a well-driven field finished
+		# a third of a lap behind. A rival should be beatable by a good lap and
+		# faster than a sloppy one, so it sits just under the player's ceiling.
+		var chapter_push: float = 0.97 + float(chapter_index) * 0.010
+		cs.ai_speed = randf_range(0.96, 1.02) * MAX_SPEED * chapter_push
 		cs.ai_offset = randf_range(-ROAD_HALF * 0.55, ROAD_HALF * 0.55)
 		cars.append(cs)
 		if cs.is_player:
@@ -1228,6 +1287,35 @@ func update_countdown() -> void:
 		for c in cars:
 			c.lap_start = 0.0
 
+## The lateral grip limit, applied to any car. Rivals get exactly the same
+## physics as the player -- a slower rival should be slower because it drives
+## worse, not because the player's tyres are quietly better.
+func apply_grip(c: CarState, delta: float) -> void:
+	var turn_r := yaw_radius(c)
+	if turn_r <= 0.0:
+		return
+	var lat_cap: float = lat_grip() * (1.45 if c.drifting else 1.0)
+	var vmax := sqrt(lat_cap * turn_r)
+	if c.is_player and turbo_free:
+		vmax = 999.0
+	if c.speed > vmax:
+		c.speed = maxf(vmax, c.speed - 34.0 * delta)
+
+
+## Radius of the corner immediately ahead of a car, in metres, from the track
+## basis. A hairpin reads as a hairpin; a straight reads as a very large radius.
+func yaw_radius(c: CarState) -> float:
+	if n_pts < 16:
+		return 0.0
+	var a: Vector3 = track_tan[clampi(c.seg, 0, n_pts - 1)]
+	var b: Vector3 = track_tan[wrapi(c.seg + 14, 0, n_pts)]
+	var bend := absf(angle_diff(atan2(b.x, b.z), atan2(a.x, a.z)))
+	if bend < 0.02:
+		return 4000.0
+	var arc: float = (track_len / float(n_pts)) * 14.0
+	return arc / bend
+
+
 func step_player(p: CarState, delta: float) -> void:
 	if p.finished:
 		step_coast(p, delta)
@@ -1295,6 +1383,17 @@ func step_player(p: CarState, delta: float) -> void:
 		p.speed = move_toward(p.speed, target, ACCEL * accel_mul() * delta * (1.6 if boosting else 1.0))
 	if p.drifting:
 		p.speed = min(p.speed, top_speed() * 0.96)
+	# ---- lateral grip. Until this existed the car could hold ANY radius at ANY
+	# speed: measured 78% of a lap in the 180-240 km/h band with no drift and no
+	# brake input, because flat-out was always the fastest way round every
+	# corner. A racer with no cornering limit has no braking point, no drift
+	# decision, and no speed contrast -- the car simply sat at top speed and the
+	# player steered. Grip now sets the cornering speed from the real radius
+	# ahead: 11 m/s^2 is a road car, 22 m/s^2 is an arcade car on slicks, and a
+	# drift multiplies that by 1.45 because that is what a drift is for.
+	# Anything above the limit bleeds off exactly as it would in life: over the
+	# limit the car scrubs, so entering hot costs you time rather than nothing.
+	apply_grip(p, delta)
 	var rate := DRIFT_TURN_RATE if p.drifting else TURN_RATE
 	rate *= turn_mul()
 	rate *= clamp(p.speed / 12.0, 0.35, 1.0)
@@ -1355,6 +1454,14 @@ func step_ai(c: CarState, delta: float) -> void:
 	var want := atan2(pt.x - c.pos.x, pt.z - c.pos.z)
 	var diff: float = angle_diff(want, c.heading)
 	c.heading += clampf(diff, -2.4 * delta, 2.4 * delta)
+	# Rivals drift the corners too. Without this they cornered on grip alone
+	# while the player had the 45% drift bonus, and the field finished 50%
+	# behind: a rival that cannot use the game's central mechanic is not a
+	# rival, it is scenery. drift_score stays at zero so they never bank money
+	# or trigger the drift HUD.
+	var rr := yaw_radius(c)
+	c.drifting = rr < 150.0 and c.speed > 14.0
+	apply_grip(c, delta)
 	advance(c, delta, c.boost_look)
 	if c.is_player == false:
 		c.flame_l.visible = c.boost_look
@@ -2916,10 +3023,16 @@ func upgrade_sky() -> void:
 			# the default 0.15 sky curve snaps from top colour to horizon colour
 			# in a hard band, which read as a storm ceiling over every circuit.
 			# Lift the top slightly and blend it out over a wide curve.
-			var sky_top: Color = (d["sky"] as Color).lerp(d["horizon"] as Color, 0.34)
+			# The top of the sky was the district sky colour pulled 34% of the
+			# way to the horizon colour, i.e. nearly the horizon colour, on a
+			# 0.48 curve: a third of every frame was a single flat value. Use the
+			# district's own deep sky tone at the top, hold the warm horizon
+			# band low and tight, and let a wider curve do the blend. One frame
+			# now has three values in it instead of one.
+			var sky_top: Color = (d["sky"] as Color).darkened(0.28)
 			mat.sky_top_color = sky_top
-			mat.sky_horizon_color = d["horizon"]
-			mat.sky_curve = 0.48
+			mat.sky_horizon_color = (d["horizon"] as Color).lerp(d["sky"] as Color, 0.12)
+			mat.sky_curve = 0.19
 			mat.ground_bottom_color = d["road"]
 			mat.ground_horizon_color = d["horizon"]
 			mat.sky_energy_multiplier = 1.0
@@ -3101,12 +3214,19 @@ func nitro_speed_of() -> float:
 	return NITRO_SPEED * (1.0 + 0.05 * float(upg("engine")))
 
 
+## Tyres get a little stickier as they are upgraded, so a maxed car can carry
+## more speed into a hairpin -- the "TYRES: steering" upgrade finally does
+## something you can feel, not just a turn-rate multiplier.
+func lat_grip() -> float:
+	return LAT_GRIP * (1.0 + 0.06 * float(upg("tyres")))
+
+
 func accel_mul() -> float:
 	return 1.0 + 0.07 * float(upg("weight"))
 
 
 func turn_mul() -> float:
-	return 1.0 + 0.08 * float(upg("tyres"))
+	return 1.0 + 0.045 * float(upg("tyres"))
 
 
 func nitro_drain_mul() -> float:

@@ -118,6 +118,35 @@ func update_countdown() -> void:
 		for c in cars:
 			c.lap_start = 0.0
 
+## The lateral grip limit, applied to any car. Rivals get exactly the same
+## physics as the player -- a slower rival should be slower because it drives
+## worse, not because the player's tyres are quietly better.
+func apply_grip(c: CarState, delta: float) -> void:
+	var turn_r := yaw_radius(c)
+	if turn_r <= 0.0:
+		return
+	var lat_cap: float = lat_grip() * (1.45 if c.drifting else 1.0)
+	var vmax := sqrt(lat_cap * turn_r)
+	if c.is_player and turbo_free:
+		vmax = 999.0
+	if c.speed > vmax:
+		c.speed = maxf(vmax, c.speed - 34.0 * delta)
+
+
+## Radius of the corner immediately ahead of a car, in metres, from the track
+## basis. A hairpin reads as a hairpin; a straight reads as a very large radius.
+func yaw_radius(c: CarState) -> float:
+	if n_pts < 16:
+		return 0.0
+	var a: Vector3 = track_tan[clampi(c.seg, 0, n_pts - 1)]
+	var b: Vector3 = track_tan[wrapi(c.seg + 14, 0, n_pts)]
+	var bend := absf(angle_diff(atan2(b.x, b.z), atan2(a.x, a.z)))
+	if bend < 0.02:
+		return 4000.0
+	var arc: float = (track_len / float(n_pts)) * 14.0
+	return arc / bend
+
+
 func step_player(p: CarState, delta: float) -> void:
 	if p.finished:
 		step_coast(p, delta)
@@ -185,6 +214,17 @@ func step_player(p: CarState, delta: float) -> void:
 		p.speed = move_toward(p.speed, target, ACCEL * accel_mul() * delta * (1.6 if boosting else 1.0))
 	if p.drifting:
 		p.speed = min(p.speed, top_speed() * 0.96)
+	# ---- lateral grip. Until this existed the car could hold ANY radius at ANY
+	# speed: measured 78% of a lap in the 180-240 km/h band with no drift and no
+	# brake input, because flat-out was always the fastest way round every
+	# corner. A racer with no cornering limit has no braking point, no drift
+	# decision, and no speed contrast -- the car simply sat at top speed and the
+	# player steered. Grip now sets the cornering speed from the real radius
+	# ahead: 11 m/s^2 is a road car, 22 m/s^2 is an arcade car on slicks, and a
+	# drift multiplies that by 1.45 because that is what a drift is for.
+	# Anything above the limit bleeds off exactly as it would in life: over the
+	# limit the car scrubs, so entering hot costs you time rather than nothing.
+	apply_grip(p, delta)
 	var rate := DRIFT_TURN_RATE if p.drifting else TURN_RATE
 	rate *= turn_mul()
 	rate *= clamp(p.speed / 12.0, 0.35, 1.0)

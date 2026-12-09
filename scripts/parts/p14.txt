@@ -44,6 +44,14 @@ func step_ai(c: CarState, delta: float) -> void:
 	var want := atan2(pt.x - c.pos.x, pt.z - c.pos.z)
 	var diff: float = angle_diff(want, c.heading)
 	c.heading += clampf(diff, -2.4 * delta, 2.4 * delta)
+	# Rivals drift the corners too. Without this they cornered on grip alone
+	# while the player had the 45% drift bonus, and the field finished 50%
+	# behind: a rival that cannot use the game's central mechanic is not a
+	# rival, it is scenery. drift_score stays at zero so they never bank money
+	# or trigger the drift HUD.
+	var rr := yaw_radius(c)
+	c.drifting = rr < 150.0 and c.speed > 14.0
+	apply_grip(c, delta)
 	advance(c, delta, c.boost_look)
 	if c.is_player == false:
 		c.flame_l.visible = c.boost_look

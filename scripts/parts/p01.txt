@@ -7,11 +7,16 @@ extends Node3D
 
 const TOTAL_LAPS := 3
 const RIVAL_COUNT := 4
-const MAX_SPEED := 52.0        # m/s (~187 km/h)
-const NITRO_SPEED := 78.0      # m/s (~280 km/h)
+const MAX_SPEED := 70.0        # m/s (~187 km/h)
+const NITRO_SPEED := 92.0      # m/s (~280 km/h)
 const ACCEL := 24.0
-const TURN_RATE := 1.6
-const DRIFT_TURN_RATE := 2.9
+# Yaw rate the car can hold, rad/s. The old 1.6 rad/s was a 57 m minimum radius
+# at any speed, so a 21 m hairpin was physically impossible without dropping
+# into the barrier -- which is why the bot driver used to wedge itself into a
+# corner at walking pace. 2.5 rad/s is a 21 m radius at 50 km/h and 70 m at
+# 175 km/h, so a hairpin is a real braking zone and a sweeper is flat.
+const TURN_RATE := 2.5
+const DRIFT_TURN_RATE := 3.8
 var ROAD_HALF := 10.0
 # Nitro budget. A bottle is 3.6 s of boost at 0.28/s drain, and a race should
 # hand out roughly five bottles' worth across drifting, rings, near misses and
@@ -24,7 +29,15 @@ const SEG := 4.0
 # --- feel pass (part p19). Cars now collide, walls cost speed, drifts pay.
 const CAR_RADIUS := 2.35
 const DRIFT_DECAY := 2.6        # score bleeds away once a drift ends badly
-const DRIFT_MULT_GAIN := 4.20   # drift_score += speed * slip * this
+const DRIFT_MULT_GAIN := 4.20
+## Lateral acceleration the tyres can hold, m/s^2. 11 is a road car; this is an
+## arcade racer, so it sits between a grippy road car and a race car. Tune it
+## with tools/analysis.tscn: raise it and the race speeds up, lower it and the
+## hairpins start to bite.
+const LAT_GRIP := 19.0
+## Test hook: removes the lateral grip limit so the harness can isolate other
+## systems. Never set in a real build.
+var turbo_free := false   # drift_score += speed * slip * this
 
 enum GState { MENU, COUNTDOWN, RACE, FINISH, GARAGE }
 

@@ -142,12 +142,19 @@ func nitro_speed_of() -> float:
 	return NITRO_SPEED * (1.0 + 0.05 * float(upg("engine")))
 
 
+## Tyres get a little stickier as they are upgraded, so a maxed car can carry
+## more speed into a hairpin -- the "TYRES: steering" upgrade finally does
+## something you can feel, not just a turn-rate multiplier.
+func lat_grip() -> float:
+	return LAT_GRIP * (1.0 + 0.06 * float(upg("tyres")))
+
+
 func accel_mul() -> float:
 	return 1.0 + 0.07 * float(upg("weight"))
 
 
 func turn_mul() -> float:
-	return 1.0 + 0.08 * float(upg("tyres"))
+	return 1.0 + 0.045 * float(upg("tyres"))
 
 
 func nitro_drain_mul() -> float:
