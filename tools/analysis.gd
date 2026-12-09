@@ -106,12 +106,12 @@ func _measure(p: Variant, _delta: float) -> void:
 	if frame % 60 == 0:
 		pos_hist.append(int(main.get("finish_rank")))
 
-## The test driver. Deliberately modelled on what a competent human does, not
-## on a racing-line solver: brake for the corner that is 45 m away, drift
-## through anything tighter than a sweeper, and aim INSIDE the corner while the
-## car is sliding -- a drifting car's momentum lags its nose, so aiming at the
-## centre line while sideways puts you in the barrier, which is exactly what a
-## player discovers in their first lap.
+## The test driver. Modelled on what a competent human does, not on a racing
+## line: drift through anything tighter than a sweeper, brake for the corner
+## 45 m out (and keep looking forward until the road actually bends), aim down
+## the centre line. An earlier version aimed *inside* the corner while sliding
+## and made the car worse, not better -- the drift already carries the car to
+## the outside, so aiming inside compounds it into the barrier.
 func _drive(p: Variant) -> void:
 	var speed := float(p.speed)
 	var prog := float(p.prog)
@@ -119,33 +119,29 @@ func _drive(p: Variant) -> void:
 	var n_pts: int = tan_a.size()
 	var seg_len: float = float(main.get("track_len")) / float(n_pts)
 	var lat: float = float(main.call("lat_grip"))
-	var drift := bend_ahead(tan_a, int(p.seg), 7, seg_len)
-	var entry := bend_ahead(tan_a, int(main.call("index_at_distance", prog + 45.0)), 6, seg_len)
-	# entry speed from the corner ahead, drift speed from the corner underfoot
+	var i0: int = int(p.seg)
+	var drift := bend_over(tan_a, i0, 7)
+	var ib: int = int(main.call("index_at_distance", prog + 45.0))
+	var entry := 0.0
+	var guard := 0
+	while entry < 0.02 and guard < 40:
+		entry = bend_over(tan_a, ib, 6)
+		ib = (ib + 1) % n_pts
+		guard += 1
 	var v_entry: float = sqrt(lat * maxf(seg_len * 6.0 / maxf(entry, 0.0001), 1.0))
-	var v_here: float = sqrt(lat * 1.45 * maxf(seg_len * 7.0 / maxf(drift, 0.0001), 1.0))
 	main.btn["BRAKE"] = speed > v_entry * 1.06
 	main.btn["DRIFT"] = drift > 0.10 and speed > 14.0
-	# steering: aim down the road, pulled towards the inside of the corner by
-	# however far the car is currently sliding
 	var look: float = clampf(speed * 0.40, 10.0, 34.0)
-	var idx: int = int(main.call("index_at_distance", prog + look))
 	var target: Vector3 = main.call("point_at_distance", prog + look)
-	var right: Vector3 = main.call("right_of", idx)
-	var turn_sign: float = signf(float(main.call("angle_diff",
-		atan2(tan_a[(int(p.seg) + 7) % n_pts].x, tan_a[(int(p.seg) + 7) % n_pts].z),
-		atan2(tan_a[int(p.seg)].x, tan_a[int(p.seg)].z))))
-	target += right * (-turn_sign) * float(p.slip) * 22.0
 	var want := atan2(target.x - (p.pos as Vector3).x, target.z - (p.pos as Vector3).z)
 	var diff: float = main.call("angle_diff", want, float(p.heading))
 	main.btn["<"] = diff < -0.02
 	main.btn[">"] = diff > 0.02
-	# nitro on the straights only, which is where a human would use it
 	main.btn["NITRO"] = (float(p.nitro) > 0.05) if always_nitro else (drift < 0.06 and float(p.nitro) > 0.15)
 
 
 ## Signed bend between a station and `step` segments later, in radians.
-func bend_ahead(tan_a: Array, idx: int, step: int, _seg_len: float) -> float:
+func bend_over(tan_a: Array, idx: int, step: int) -> float:
 	var n: int = tan_a.size()
 	var a: Vector3 = tan_a[wrapi(idx, 0, n)]
 	var b: Vector3 = tan_a[wrapi(idx + step, 0, n)]

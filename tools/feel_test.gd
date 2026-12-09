@@ -72,9 +72,16 @@ func _buy_stuff() -> void:
 		for k in 3:
 			main.call("buy_upgrade", id)
 
+## The test driver. Modelled on what a competent human does, not on a racing
+## line: drift through anything tighter than a sweeper, brake for the corner
+## 45 m out (and keep looking forward until the road actually bends), aim down
+## the centre line. An earlier version aimed *inside* the corner while sliding
+## and made the car worse, not better -- the drift already carries the car to
+## the outside, so aiming inside compounds it into the barrier.
 func _drive(p: Variant) -> void:
 	var speed := float(p.speed)
 	var prog := float(p.prog)
+	# ---- measurement (this file's own instrumentation, upstream of the driver)
 	max_speed = maxf(max_speed, speed)
 	sum_speed += speed
 	samples += 1
@@ -87,22 +94,38 @@ func _drive(p: Variant) -> void:
 	if lap != _last_lap:
 		_last_lap = lap
 		laps.append(float(main.get("race_time")))
-	# ---- autopilot: aim at a point down the road
-	var track_len := float(main.get("track_len"))
-	var look_ahead: float = maxf(14.0, speed * 0.62)
-	var pt: Vector3 = main.call("point_at_distance", prog + look_ahead)
-	var want := atan2(pt.x - (p.pos as Vector3).x, pt.z - (p.pos as Vector3).z)
-	var heading := float(p.heading)
-	var diff: float = main.call("angle_diff", want, heading)
-	var bend: float = absf(float(main.call("angle_bend", prog, 55.0)))
-	# steer
+	var tan_a: Array = main.get("track_tan")
+	var n_pts: int = tan_a.size()
+	var seg_len: float = float(main.get("track_len")) / float(n_pts)
+	var lat: float = float(main.call("lat_grip"))
+	var i0: int = int(p.seg)
+	var drift := bend_over(tan_a, i0, 7)
+	var ib: int = int(main.call("index_at_distance", prog + 45.0))
+	var entry := 0.0
+	var guard := 0
+	while entry < 0.02 and guard < 40:
+		entry = bend_over(tan_a, ib, 6)
+		ib = (ib + 1) % n_pts
+		guard += 1
+	var v_entry: float = sqrt(lat * maxf(seg_len * 6.0 / maxf(entry, 0.0001), 1.0))
+	main.btn["BRAKE"] = speed > v_entry * 1.06
+	main.btn["DRIFT"] = drift > 0.10 and speed > 14.0
+	var look: float = clampf(speed * 0.40, 10.0, 34.0)
+	var target: Vector3 = main.call("point_at_distance", prog + look)
+	var want := atan2(target.x - (p.pos as Vector3).x, target.z - (p.pos as Vector3).z)
+	var diff: float = main.call("angle_diff", want, float(p.heading))
 	main.btn["<"] = diff < -0.02
 	main.btn[">"] = diff > 0.02
-	# drift into anything that bends, release on straights to bank the score
-	main.btn["DRIFT"] = bend > 0.24 and speed > 22.0
-	# save nitro for the straights
-	main.btn["NITRO"] = bend < 0.06 and float(p.nitro) > 0.15
-	main.btn["BRAKE"] = bend > 0.62 and speed > 46.0
+	main.btn["NITRO"] = drift < 0.06 and float(p.nitro) > 0.15
+
+
+## Signed bend between a station and `step` segments later, in radians.
+func bend_over(tan_a: Array, idx: int, step: int) -> float:
+	var n: int = tan_a.size()
+	var a: Vector3 = tan_a[wrapi(idx, 0, n)]
+	var b: Vector3 = tan_a[wrapi(idx + step, 0, n)]
+	return absf(float(main.call("angle_diff", atan2(b.x, b.z), atan2(a.x, a.z))))
+
 
 func _report() -> void:
 	var p: Variant = main.get("player")

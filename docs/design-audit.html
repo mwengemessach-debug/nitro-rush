@@ -84,19 +84,21 @@
   <tr><td>Time spent with the nitro meter pegged full</td><td class="num bad">87 %</td><td class="num good">0 %</td><td>Asphalt: nitro is a spend, never a wallpaper</td></tr>
   <tr><td>Time actually on boost, player mashing the button</td><td class="num bad">70 %</td><td class="num good">55 %</td><td>A boost should feel earned; ~half a lap is generous</td></tr>
   <tr><td>Time on boost, normal skilled driving</td><td class="num mid">4.6 %</td><td class="num good">~25 %</td><td>NFS Heat: burnout is a rhythm, not a rarity</td></tr>
-  <tr><td>Drift held, as a fraction of the race</td><td class="num bad">71 %</td><td class="num good">41 %</td><td>A drift is an event in Asphalt, a corner choice in NFS</td></tr>
+  <tr><td>Drift held, as a fraction of the race</td><td class="num bad">71 %</td><td class="num good">36 %</td><td>A drift is an event in Asphalt, a corner choice in NFS</td></tr>
   <tr><td>Rivals that can physically finish the race</td><td class="num bad">0 of 4</td><td class="num good">4 of 4</td><td>Any racer: the field must be a field</td></tr>
   <tr><td>Rivals still stuck in the barriers at 10 s</td><td class="num bad">2 of 4</td><td class="num good">0</td><td>—</td></tr>
   <tr><td>Money after one race, from a 35,000 start</td><td class="num bad">7.3 M (208×)</td><td class="num good">265 k (7.5×)</td><td>Asphalt: one race buys a fraction of one upgrade</td></tr>
   <tr><td>Cost of the full upgrade tree</td><td class="num">1.41 M</td><td class="num">1.41 M</td><td>Should be ~10–15 races, not 0.2</td></tr>
   <tr><td>Worst-case frame cost, one update</td><td class="num bad">1.73 ms</td><td class="num good">0.67 ms</td><td>16.6 ms budget at 60 fps</td></tr>
   <tr><td>Mean frame cost, tier-1 device profile</td><td class="num">471 µs</td><td class="num good">436 µs</td><td>Aims to leave room for render</td></tr>
-  <tr><td>Speed-band spread (0-60 / 60-120 / 120-180 / 180-240 / 240+)</td><td class="num bad">1 / 5 / 71 / 19 / 5 %</td><td class="num good">0 / 22 / 17 / 14 / 47 %</td><td>Asphalt swings across the whole range every corner</td></tr>
+  <tr><td>Speed-band spread (0-60 / 60-120 / 120-180 / 180-240 / 240+)</td><td class="num bad">1 / 5 / 71 / 19 / 5 %</td><td class="num good">5 / 23 / 15 / 13 / 44 %</td><td>Asphalt swings across the whole range every corner</td></tr>
   <tr><td>Time to 250 km/h from a standing start</td><td class="num bad">3.2 s</td><td class="num mid">1.8 s <em>(top speed is now 252)</em></td><td>NFS: getting to the top end is an achievement</td></tr>
   <tr><td>Race length</td><td class="num">3 × 1,060 m ≈ 63 s</td><td class="num good">3 × 1,652 m ≈ 80 s</td><td>Asphalt: 1.5–2 min. NFS: 3–5 min</td></tr>
   <tr><td>Wall contacts by a competent driver</td><td class="num">0</td><td class="num mid">0 clean, walls if you overdrive</td><td>Tracks should punish ambition</td></tr>
   <tr><td>Lap time spent slow enough to need a braking point</td><td class="num bad">4 %</td><td class="num good">40 % (street) / 9 % (expressway)</td><td>Contrast is the sensation being sold</td></tr>
   <tr><td>Rivals able to use the game's central mechanic (drift)</td><td class="num bad">no</td><td class="num good">yes</td><td>A rival that cannot drift is scenery</td></tr>
+  <tr><td>Rivals that finished the race</td><td class="num bad">0 of 4</td><td class="num good">2 of 4 within 0.6 s of the player</td><td>—</td></tr>
+  <tr><td>Winner's margin over 2nd</td><td class="num bad">a third of a lap</td><td class="num good">0.1 s</td><td>Asphalt engineers a last-corner photo finish</td></tr>
 </table>
 
 <h2>3. The five findings, and what I did about them</h2>
@@ -259,13 +261,13 @@
   <tr><th>Axis</th><th>Score / 5</th><th>Read</th></tr>
   <tr><td>Handling feel</td><td class="num">4.5</td><td>The slip model plus a grip limit: the drift is now a decision with a payoff</td></tr>
   <tr><td>Speed sensation</td><td class="num">4</td><td>Was 2. Real corners, a real grip limit, 47 % of the race above 240 km/h</td></tr>
-  <tr><td>Race tension</td><td class="num">3.5</td><td>Was 1 (broken field). A field that drifts, catches you, and trades the lead</td></tr>
+  <tr><td>Race tension</td><td class="num">4</td><td>Was 1 (broken field). Lost the audit race by 0.6 s to two rivals</td></tr>
   <tr><td>Progression</td><td class="num">2.5</td><td>Was 1 (economy inverted). Now paced; no second car yet</td></tr>
   <tr><td>Presentation</td><td class="num">3</td><td>Strong art direction, thin geometry, no music</td></tr>
   <tr><td>Controls</td><td class="num">4</td><td>Device-verified, custom, at parity with the references</td></tr>
   <tr><td>Performance</td><td class="num">4.5</td><td>The engineering strength of the project</td></tr>
   <tr><td>Identity</td><td class="num">5</td><td>Nobody else is making a Kampala street racer; it wears it everywhere</td></tr>
-  <tr><th>Overall</th><th class="num">3.9</th><th>Was 2.3 at the start of this audit</th></tr>
+  <tr><th>Overall</th><th class="num">4.0</th><th>Was 2.3 at the start of this audit</th></tr>
 </table>
 
 <h2>7. How to re-run this audit</h2>
