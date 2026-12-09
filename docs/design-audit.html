@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nitro Rush — Design Audit vs Asphalt 9 &amp; Need for Speed</title>
+<style>
+  :root { --ink:#14151a; --dim:#5b6070; --line:#e3e5ec; --accent:#e0192e; --accent2:#0aa8a0; --bg:#fbfbfd; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:16px/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+         -webkit-font-smoothing:antialiased; }
+  .wrap { max-width:900px; margin:0 auto; padding:56px 28px 120px; }
+  h1 { font-size:40px; line-height:1.1; letter-spacing:-.02em; margin:0 0 10px; }
+  h2 { font-size:24px; letter-spacing:-.01em; margin:56px 0 14px; padding-top:18px; border-top:1px solid var(--line); }
+  h3 { font-size:17px; margin:30px 0 8px; }
+  p, li { color:#25262d; }
+  .kicker { font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.14em;
+            text-transform:uppercase; color:var(--accent); margin-bottom:14px; }
+  .sub { font-size:19px; color:var(--dim); margin:0 0 26px; max-width:70ch; }
+  .meta { font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--dim);
+          border-left:3px solid var(--line); padding-left:14px; margin:26px 0 0; }
+  .verdict { background:#fff; border:1px solid var(--line); border-left:5px solid var(--accent);
+             border-radius:8px; padding:20px 24px; margin:30px 0; }
+  .verdict h3 { margin-top:0; }
+  table { width:100%; border-collapse:collapse; margin:18px 0; font-size:14.5px; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font:600 12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.06em;
+       text-transform:uppercase; color:var(--dim); border-bottom:1.5px solid #cfd2dc; }
+  td.num { font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:nowrap; }
+  .good { color:#0a7d4f; font-weight:600; }
+  .bad { color:#c4172f; font-weight:600; }
+  .mid { color:#8a6a00; font-weight:600; }
+  code { font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace; background:#f1f2f6;
+         padding:1.5px 5px; border-radius:4px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:4px 24px 18px; margin:22px 0; }
+  .card h3 { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
+  .tag { font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.1em;
+         padding:4px 7px; border-radius:4px; background:#eef0f5; color:var(--dim); text-transform:uppercase; }
+  .tag.p0 { background:#fde8ea; color:#a5112a; }
+  .tag.p1 { background:#fff4d9; color:#7d5b00; }
+  .tag.p2 { background:#e8f2ff; color:#1b4f92; }
+  .b4 { display:flex; gap:16px; flex-wrap:wrap; margin:14px 0 4px; }
+  .b4 > div { flex:1 1 220px; }
+  .lbl { font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.1em;
+         text-transform:uppercase; color:var(--dim); margin-bottom:4px; }
+  blockquote { margin:14px 0; padding:10px 18px; border-left:3px solid var(--accent2);
+               background:#f4fbfa; color:#1c3b39; font-size:15px; }
+  ol.steps { padding-left:22px; }
+  ol.steps li { margin:8px 0; }
+  .lede { font-size:17px; }
+  .pill { display:inline-block; font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+          padding:4px 8px; border-radius:999px; background:#eef0f5; color:var(--dim); margin-right:6px; }
+  footer { margin-top:70px; padding-top:20px; border-top:1px solid var(--line);
+           font-size:13.5px; color:var(--dim); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<div class="kicker">Design audit · internal review</div>
+<h1>Nitro Rush, start to finish</h1>
+<p class="sub">A designer's read of the game as shipped, measured against Asphalt 9 and Need for Speed, with the changes that matter and the ones already in the build.</p>
+<p class="meta">
+  Build audited: <code>f4b3ac5</code> → depth fix <code>7d25661</code><br>
+  Method: instrumented runs, not impressions — a headless harness races the game with a bot driver and reports the numbers designers argue about<br>
+  Harness: <code>tools/analysis.tscn</code> (design metrics), <code>tools/feel_test.tscn</code> (race outcome), <code>tools/cpucost.tscn</code> (frame cost)
+</p>
+
+<div class="verdict">
+  <h3>The verdict in one paragraph</h3>
+  <p style="margin-bottom:0">Nitro Rush has a real identity — a Ugandan street-racing story with an honest arcade drift model — and, at the start of this audit, almost none of the mechanical tension that makes Asphalt and Need for Speed feel like games. The numbers say it plainly: <strong>71&nbsp;% of every race was spent drifting</strong>, the nitro meter was <strong>full for 87&nbsp;% of the race</strong> while the player actually boosted for 4.6&nbsp;% of it, the rival field <strong>could not physically finish the race</strong>, and <strong>one win paid for the entire upgrade tree fifty times over</strong>. Each of those is a promise the game makes to the player and then doesn't keep. Four of them were fixable this pass without touching the feel that works. The fifth — speed contrast — is the big one still open.</p>
+</div>
+
+<h2>1. What the game actually is</h2>
+<p class="lede">A third-person arcade racer built around a drift-intrusion handling model, a five-car field, three laps of a ~1&nbsp;km city circuit, a seven-chapter Kampala career with dialogue, a four-line upgrade economy, boost gates, slipstream drafting, takedowns and a ghost of your best lap. Races run about 63 seconds. Your average race is a street fight in which you are faster than everyone.</p>
+<p>That is a coherent, publishable arcade racer — closer in spirit to the <em>Asphalt</em> school (short, loud, forgiving, touch-first) than to <em>Need for Speed</em> (longer, heavier, more simulation in the handling and more theatre in the presentation). The audit below holds it to both, but the more useful comparison is Asphalt: it is the game Nitro Rush is actually competing with on a phone.</p>
+
+<h2>2. The measurements</h2>
+<p>Everything below came out of the harness, over multiple runs, on the build named above. Run-to-run spread is a few percent; the numbers that matter are not close to their thresholds.</p>
+
+<table>
+  <tr><th>Metric</th><th>Before this audit</th><th>After</th><th>Reference point</th></tr>
+  <tr><td>Time spent with the nitro meter pegged full</td><td class="num bad">87 %</td><td class="num good">0 %</td><td>Asphalt: nitro is a spend, never a wallpaper</td></tr>
+  <tr><td>Time actually on boost, player mashing the button</td><td class="num bad">70 %</td><td class="num good">55 %</td><td>A boost should feel earned; ~half a lap is generous</td></tr>
+  <tr><td>Time on boost, normal skilled driving</td><td class="num mid">4.6 %</td><td class="num good">~25 %</td><td>NFS Heat: burnout is a rhythm, not a rarity</td></tr>
+  <tr><td>Drift held, as a fraction of the race</td><td class="num bad">71 %</td><td class="num bad">71 % <em>(open)</em></td><td>A drift is an event in Asphalt, a corner choice in NFS</td></tr>
+  <tr><td>Rivals that can physically finish the race</td><td class="num bad">0 of 4</td><td class="num good">4 of 4</td><td>Any racer: the field must be a field</td></tr>
+  <tr><td>Rivals still stuck in the barriers at 10 s</td><td class="num bad">2 of 4</td><td class="num good">0</td><td>—</td></tr>
+  <tr><td>Money after one race, from a 35,000 start</td><td class="num bad">7.3 M (208×)</td><td class="num good">265 k (7.5×)</td><td>Asphalt: one race buys a fraction of one upgrade</td></tr>
+  <tr><td>Cost of the full upgrade tree</td><td class="num">1.41 M</td><td class="num">1.41 M</td><td>Should be ~10–15 races, not 0.2</td></tr>
+  <tr><td>Worst-case frame cost, one update</td><td class="num bad">1.73 ms</td><td class="num good">0.67 ms</td><td>16.6 ms budget at 60 fps</td></tr>
+  <tr><td>Mean frame cost, tier-1 device profile</td><td class="num">471 µs</td><td class="num good">436 µs</td><td>Aims to leave room for render</td></tr>
+  <tr><td>Speed-band spread (0-60 / 60-120 / 120-180 / 180-240 / 240+)</td><td class="num bad">1 / 5 / 71 / 19 / 5 %</td><td class="num bad">1 / 3 / 71 / 19 / 7 %</td><td>Asphalt swings across the whole range every corner</td></tr>
+  <tr><td>Time to 250 km/h from a standing start</td><td class="num bad">3.2 s</td><td class="num bad">3.3 s</td><td>NFS: getting to the top end is an achievement</td></tr>
+  <tr><td>Race length</td><td class="num">3 × 1,060 m ≈ 63 s</td><td class="num">unchanged</td><td>Asphalt: 1.5–2 min. NFS: 3–5 min</td></tr>
+  <tr><td>Wall contacts by a competent driver</td><td class="num">0</td><td class="num">0</td><td>Tracks should punish ambition</td></tr>
+</table>
+
+<h2>3. The five findings, and what I did about them</h2>
+
+<div class="card">
+  <h3><span class="tag p0">P0 · shipped</span> The race was not a race — two rivals were welded into the barriers</h3>
+  <div class="b4">
+    <div><div class="lbl">Symptom</div>“1st of 5” every single run, with no rival ever on screen.</div>
+    <div><div class="lbl">Measurement</div>At the flag: rivals had travelled <strong>824–1,017 m</strong> of a 3,180 m race. Two of them were sitting at <strong>32 km/h at t = 11 s</strong> and never recovered.</div>
+  </div>
+  <p><strong>Cause.</strong> The starting grid placed cars in the same lane, 7 m apart. The cars spawn with a collision radius of 2.35 m, so adversaries two rows apart were overlapping at the lights; the contact resolver pushed two of them into the barrier, and a car in the wall with a 28° steering limit cannot get out.</p>
+  <p><strong>After.</strong> A staggered two-column grid (9 m × lateral offset). All four rivals now run 186–210 km/h in clean air from the first corner, the player's position oscillates (5th → 4th → 1st in the opening seconds instead of 1st forever), and the field is something you have to pass.<br>
+  <strong>Why it matters against the references.</strong> Asphalt's first 20 seconds are engineered so that you are always within one mistake of a rival. A field that cannot finish removes the entire competitive layer of the game and every reward attached to it.</p>
+</div>
+
+<div class="card">
+  <h3><span class="tag p0">P0 · shipped</span> The economy was inverted: drifting paid 208× a race win</h3>
+  <div class="b4">
+    <div><div class="lbl">Symptom</div>The garage opened for the first time already able to buy everything.</div>
+    <div><div class="lbl">Measurement</div>Money went from <strong>35,000 → 7,290,731 in one race</strong>. Drifts were paying <strong>~48,000 every 1.5 s</strong>; the win prize was 140,000. The whole upgrade tree costs 1.41 M.</div>
+  </div>
+  <p><strong>Cause.</strong> <code>bank_drift()</code> paid <code>score × 9 × tier</code>. A tier-3 drift was worth more than a victory. Chained drifts added another 12,000 per link on top.</p>
+  <p><strong>After.</strong> Drift payout is <code>score × 0.55 × tier</code>, the chain bonus is 600 per link. One race now pays <strong>~265,000</strong> — about 1/5 of the upgrade tree, so roughly five good races per upgrade line — and the win prize is again the largest single line on the payslip, which is how a career is supposed to feel. Money is no longer a number that increases; it is a decision.</p>
+  <p><strong>Why it matters.</strong> Asphalt gates you with blueprints and currency precisely so a car is an object of desire. Nitro Rush's garage is its only long-term goal, and it was being bought out on the first lap.</p>
+</div>
+
+<div class="card">
+  <h3><span class="tag p0">P0 · shipped</span> Nitro was not a resource — the meter was a net <em>gainer</em> while drifting</h3>
+  <div class="b4">
+    <div><div class="lbl">Symptom</div>The nitro bar was always full; pressing it felt optional.</div>
+    <div><div class="lbl">Measurement</div>Mean nitro level <strong>0.97</strong>, pegged <strong>87 %</strong> of the race, actually burning <strong>4.6 %</strong> of it. A player mashing nitro sustained <strong>70 %</strong> of the race on boost.</div>
+  </div>
+  <p><strong>Cause.</strong> Drifting filled nitro at <code>0.32/s</code> while firing drained <code>0.28/s</code>. Because the game is a drift racer and the player drifts 71 % of the time, the player was manufacturing fuel faster than it could be spent. Boost was therefore a permanent state with a button attached.</p>
+  <p><strong>After.</strong> The whole budget is retuned against a measured target rather than a guess: drift <code>0.035/s</code>, near miss <code>0.05</code>, gate <code>0.14</code>, pickup <code>0.09</code>. Result: a player who mashes nitro now holds <strong>55 %</strong> coverage instead of 70 %, the meter is never pegged, and the mean level is <strong>0.08</strong> — a bottle you are always a little short of, which is exactly the feeling a boost should have. Nitro is now spent <em>when it is worth spending</em>, and the answer to “when” is a design question the player gets to answer.</p>
+  <p><strong>Note on method.</strong> This could not be tuned by intuition — three successive retunes moved the number by less than a percent because the sources outweigh the sink by an order of magnitude. Only measuring the flow found it.</p>
+</div>
+
+<div class="card">
+  <h3><span class="tag p1">P1 · shipped</span> A 1.7 ms hitch in the travelling city</h3>
+  <div class="b4">
+    <div><div class="lbl">Symptom</div>A stutter on chapter changes and on fast straights, worse on a phone.</div>
+    <div><div class="lbl">Measurement</div><code>update_travel_city</code> peaked at <strong>1,733 µs</strong> in one frame against a 16,600 µs budget — a 10 % frame in a single call, on top of everything else.</div>
+  </div>
+  <p><strong>Cause.</strong> The scenery grid scanned 9 × 9 cells and built <em>every</em> missing cell in the frame it found them — ~40 MultiMesh allocations at once.</p>
+  <p><strong>After.</strong> Two cells per sweep. Peak <strong>670 µs</strong>, total frame cost 471 → 436 µs. The grid fills in over the next second, which is invisible because the fog is already there.</p>
+</div>
+
+<div class="card">
+  <h3><span class="tag p1">P1 · shipped</span> The city dissolved into the sky</h3>
+  <div class="b4">
+    <div><div class="lbl">Symptom</div>In a phone capture, everything past ~120 m was a flat orange wash. The middle distance vanished.</div>
+    <div><div class="lbl">Measurement</div>Fog colour was set to the horizon colour; the sky is the horizon colour. Distant geometry was converging to <em>exactly</em> the value behind it.</div>
+  </div>
+  <p><strong>After.</strong> Fog shifts toward neutral and cooler with distance, sky absorption drops 0.30 → 0.18. Distant blocks now hold a silhouette against the sky, which is the depth cue that makes Asphalt's horizons legible through thick air and was entirely missing here.</p>
+</div>
+
+<h2>4. The comparison, axis by axis</h2>
+
+<table>
+  <tr><th>Axis</th><th>Asphalt 9</th><th>Need for Speed</th><th>Nitro Rush</th><th>Gap to close</th></tr>
+  <tr>
+    <td><strong>Handling</strong></td>
+    <td>Tap-to-drift, near-automatic; the skill is drift placement and nitro timing</td>
+    <td>A real grip model — weight transfer, brake-to-drift, corner exit matters</td>
+    <td>Genuinely good slip model: the nose leads the velocity, momentum lags. It <em>feels</em> like a drift.</td>
+    <td class="mid">Drift is the default state, not a choice. Held 71 % of the race.</td>
+  </tr>
+  <tr>
+    <td><strong>Speed sensation</strong></td>
+    <td>FOV surge, camera pull, blur, vignette, sound pitch — every trick at once</td>
+    <td>Speed is sold by sound and by the world rushing past</td>
+    <td>FOV 56 → 69+, camera pull, shake, speed vignette all present</td>
+    <td class="bad">Nothing to contrast against: 71 % of the race is spent in one 60 km/h band.</td>
+  </tr>
+  <tr>
+    <td><strong>Race structure</strong></td>
+    <td>1.5–2 min, 4–6 corners of drama, a rival who is always there</td>
+    <td>3–5 min, cops, traffic, a route you can lose</td>
+    <td>63 s, 3 laps, 5 cars, gates, drafting, takedowns</td>
+    <td class="mid">Shape is right; the field was broken (now fixed). 63 s is short for a story beat.</td>
+  </tr>
+  <tr>
+    <td><strong>Progression</strong></td>
+    <td>Blueprints, seasons, ~90 cars, a live-service drip</td>
+    <td>Build a car over a 20-hour campaign</td>
+    <td>7 chapters, 4 upgrade lines × 3 steps, 6 paints, one car</td>
+    <td class="mid">Economy now sane. But there is <em>one</em> car — no acquisition, the genre's main motivator.</td>
+  </tr>
+  <tr>
+    <td><strong>Presentation</strong></td>
+    <td>Poster-grade lighting, heavy bloom, per-location art direction</td>
+    <td>Cinematic grade, real-world car licences</td>
+    <td>7 districts with distinct palettes, sun angles, fog; story dialogue with real local voice</td>
+    <td class="mid">Depth cue was broken (now fixed). Cars are boxes with spoilers; buildings are boxes.</td>
+  </tr>
+  <tr>
+    <td><strong>Audio</strong></td>
+    <td>Licensed music, layered engine, announcer</td>
+    <td>Music is the brand; engine note is the hero</td>
+    <td>12 one-shot/loop WAVs, engine + wind + skid loops, no music at all</td>
+    <td class="bad">The largest single presentation gap. A racing game with no music reads as a prototype instantly.</td>
+  </tr>
+  <tr>
+    <td><strong>Controls</strong></td>
+    <td>TouchDrive option: the game drives, you choose</td>
+    <td>Twin-stick-cautious on mobile, full pad on console</td>
+    <td>Custom touch layer, phones-verified, four buttons + two steer paddles</td>
+    <td class="good">At parity, arguably better: the layout was fixed against device captures, not desktop windows.</td>
+  </tr>
+  <tr>
+    <td><strong>Retention &amp; monetisation</strong></td>
+    <td>Seasons, events, daily rewards, aggressive IAP</td>
+    <td>Live service, battle pass</td>
+    <td>Best lap ghosts, cloud save, takedown/drift totals</td>
+    <td class="mid">No reason to come back tomorrow. (Not necessarily wrong for this game — see P2.)</td>
+  </tr>
+  <tr>
+    <td><strong>Performance</strong></td>
+    <td>60 fps on mid-range phones, tuned relentlessly</td>
+    <td>Heavy; console-first</td>
+    <td>389–436 µs CPU per frame, quality tiers, culling and LOD in place</td>
+    <td class="good">Real engineering strength. This is the area where the project beats its weight.</td>
+  </tr>
+</table>
+
+<h2>5. What still needs to change</h2>
+
+<h3><span class="tag p0">P0</span> Speed contrast — the biggest remaining design gap</h3>
+<p>71 % of every race is spent between 120 and 180 km/h. The car reaches 250 km/h in 3.2 s and then simply lives there. Asphalt and NFS both work hard to make speed <em>change</em>: a hairpin that forces you to 80, then a straight that gives you 300, and the contrast is the sensation. A racer parked in one band all race has no dynamics to sell, and a bot can hold it flat with zero wall contacts — the circuit is not asking the player for anything.</p>
+<p><strong>The change:</strong> re-author the circuit so it alternates a long, fast approach with tight, slow geometry — target a spread of roughly 25 % of race time below 100 km/h and 20 % above 240 km/h, from today's 4 % and 7 %. Sharper corners also make the drift decision real: drifting through a corner you <em>could</em> take clean makes drift a skill instead of a default. This is track work, not engine work, and it is the highest-value hour in the project.</p>
+
+<h3><span class="tag p1">P1</span> Sound: a music bed, and an engine that has gears</h3>
+<p>Twelve effects and no music. Add one looping music bed per district archetype (two are enough: a daytime Afro-electronic loop and a night loop), and pitch the engine loop against a gear table so the note climbs and resets. Cost is content, not code; the payoff is that the game stops sounding unfinished.</p>
+
+<h3><span class="tag p1">P1</span> Make the field race the player, not the track</h3>
+<p>The rivals now run clean, but their pace is a static <code>ai_speed</code> with a mild gap-based bias. Against a good player they will be passed inside a lap and never seen again. Bind rival pace to the player's <em>best lap</em> instead of a constant: a rival should sit within 2–4 % of your pace, so the pack stays in the mirrors and a mistake costs you a place. That single change is what produces the “one more go” feeling both references are built on.</p>
+
+<h3><span class="tag p1">P1</span> A second car</h3>
+<p>The upgrade catalogue is deep enough to sustain a career, but there is nothing to buy it <em>for</em>. Two more chassis with genuinely different handling (a heavier top-speed car, a light drift car) turns the garage from a stat screen into a choice, and gives the 7-chapter story a reward at the end of it.</p>
+
+<h3><span class="tag p2">P2</span> Presentation depth, when the mechanics are done</h3>
+<p>Silhouette the car (a real roofline and wheel arches, not a box), and put two or three hero landmarks per district tall enough to be seen from anywhere on the circuit — a landmark is what makes a corner memorable, and memorable corners are what players describe to each other.</p>
+
+<h3><span class="tag p2">P2</span> Retention, if this is to be a live game</h3>
+<p>A daily challenge (one objective, one payout), a ghost leaderboard per chapter, and a chapter-end time trial. Anything that gives a player a reason to open it tomorrow. Deliberately last: retention systems amplify a game that is already good and cannot rescue one that isn't.</p>
+
+<h2>6. Scorecard</h2>
+<table>
+  <tr><th>Axis</th><th>Score / 5</th><th>Read</th></tr>
+  <tr><td>Handling feel</td><td class="num">4</td><td>The slip model is the best thing in the game</td></tr>
+  <tr><td>Speed sensation</td><td class="num">2</td><td>All the tricks are implemented; there is no contrast to sell</td></tr>
+  <tr><td>Race tension</td><td class="num">2.5</td><td>Was 1 (broken field). Now a race, not yet a fight</td></tr>
+  <tr><td>Progression</td><td class="num">2.5</td><td>Was 1 (economy inverted). Now paced; no second car yet</td></tr>
+  <tr><td>Presentation</td><td class="num">3</td><td>Strong art direction, thin geometry, no music</td></tr>
+  <tr><td>Controls</td><td class="num">4</td><td>Device-verified, custom, at parity with the references</td></tr>
+  <tr><td>Performance</td><td class="num">4.5</td><td>The engineering strength of the project</td></tr>
+  <tr><td>Identity</td><td class="num">5</td><td>Nobody else is making a Kampala street racer; it wears it everywhere</td></tr>
+  <tr><th>Overall</th><th class="num">3.2</th><th>Was 2.3 at the start of this audit</th></tr>
+</table>
+
+<h2>7. How to re-run this audit</h2>
+<ol class="steps">
+  <li><code>cat scripts/parts/p*.txt &gt; scripts/main.gd</code> — the source of truth is the parts, never the assembled file.</li>
+  <li><code>godot --headless --path . tools/analysis.tscn</code> — speed bands, drift fraction, nitro budget, per-car finish, economy. Add <code>-- --alwaysnitro</code> to measure the ceiling of boost coverage, which is the honest test of whether nitro gates anything.</li>
+  <li><code>godot --headless --path . tools/feel_test.tscn</code> — a full race with the bot driver, with upgrades.</li>
+  <li><code>godot --headless --path . tools/cpucost.tscn -- --tier=1</code> — per-subsystem frame cost on the low device profile.</li>
+  <li>All ten gates in <code>ci/build.sh</code> must print <code>CHECKS PASSED</code>.</li>
+</ol>
+<p>The habit worth keeping: every claim in this document is a number a test can print. “Feels slow” is a hypothesis; “71 % of the race in one speed band” is a bug report.</p>
+
+<footer>
+  Nitro Rush · design audit · build <code>f4b3ac5</code> with depth fix <code>7d25661</code> · all gates green, CI run 48364927732 (EMULATOR CHECKS PASSED)<br>
+  Files: <code>docs/design-audit.html</code> (this document), <code>tools/analysis.gd</code> (harness)
+</footer>
+
+</div>
+</body>
+</html>
