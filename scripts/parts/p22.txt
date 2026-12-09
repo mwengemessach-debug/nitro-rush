@@ -717,9 +717,17 @@ func grade_district() -> void:
 			# different times of day: Katwe should be a smelter, Sipi a cloud,
 			# the expressway an open night with the lake in it.
 			var base_fog: float = float(d.get("fog", 0.0018))
-			env.fog_light_color = (d["horizon"] as Color).lerp(d["sky"] as Color, 0.22)
+			# The fog used to BE the horizon colour, and the sky is the horizon
+			# colour, so a distant building converged to exactly the sky behind
+			# it: the city dissolved into a flat orange wash about 120 m out and
+			# the circuit had no depth at all. Distance should read cooler and
+			# greyer than the sky, the way it does with real aerial perspective.
+			var fog_col: Color = (d["horizon"] as Color).lerp(d["sky"] as Color, 0.22)
+			var fog_lum: float = fog_col.get_luminance()
+			fog_col = fog_col.lerp(Color(fog_lum, fog_lum, fog_lum), 0.40).darkened(0.10)
+			env.fog_light_color = fog_col
 			env.fog_density = base_fog * lerpf(1.0, 1.25, night)
-			env.fog_sky_affect = 0.30
+			env.fog_sky_affect = 0.18
 			# Aerial perspective: fog that starts near the camera is weather,
 			# fog that ramps in over the back half of the frame is distance.
 			env.fog_aerial_perspective = 0.55
