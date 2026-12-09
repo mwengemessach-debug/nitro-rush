@@ -143,7 +143,13 @@ func upgrade_sky() -> void:
 ## Ground colour per district so the world under the road is not generic brown.
 func repaint_ground() -> void:
 	var d := current_district()
-	var ground_col: Color = d["road"] * 1.35
+	# The ground was the road colour brightened 35%, so tarmac and the dirt
+	# either side of it were nearly the same value and the circuit stopped
+	# reading as a ribbon at all -- on a phone capture the car looked like it
+	# was driving across a flat plain. Tarmac now stays dark and the verges take
+	# the district's warm earth tone, so the road is the darkest thing in the
+	# lower half of the frame and the eye follows it.
+	var ground_col: Color = (d["road"] as Color).lerp(d["horizon"] as Color, 0.45) * 1.15
 	ground_col.a = 1.0
 	for child in get_children():
 		if not (child is MeshInstance3D):
