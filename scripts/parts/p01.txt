@@ -13,8 +13,13 @@ const ACCEL := 24.0
 const TURN_RATE := 1.6
 const DRIFT_TURN_RATE := 2.9
 var ROAD_HALF := 10.0
+# Nitro budget. A bottle is 3.6 s of boost at 0.28/s drain, and a race should
+# hand out roughly five bottles' worth across drifting, rings, near misses and
+# gates -- enough that a good driver boosts about a third of the lap, not all
+# of it. Measured: at DRIFT_FILL 0.32 and pickups at 0.34 the meter sat at 0.97
+# average and 87% of the race was spent with a full bottle nobody was using.
 const NITRO_DRAIN := 0.28
-const DRIFT_FILL := 0.32
+const DRIFT_FILL := 0.035
 const SEG := 4.0
 # --- feel pass (part p19). Cars now collide, walls cost speed, drifts pay.
 const CAR_RADIUS := 2.35

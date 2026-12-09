@@ -13,11 +13,16 @@ func build_cars() -> void:
 		add_child(cs.node)
 		cs.flame_l = cs.node.get_meta("flame_l")
 		cs.flame_r = cs.node.get_meta("flame_r")
+		# A proper staggered grid: two columns, each car 7 m behind and on the
+		# opposite side to the one in front of it. The old layout put cars in the
+		# same lane 7 m apart, and two of the five rivals were still in contact
+		# at the lights -- they spent the entire race crawling at 30 km/h in the
+		# barriers while the player drove off alone.
 		var row := k / 2
 		var col := k % 2
-		var back := float(row) * 7.0 + 3.0
+		var back := float(row) * 9.0 + 4.0
 		var idx := index_at_distance(track_len - back)
-		var lat := (0.5 if col == 0 else -0.5) * 5.0
+		var lat := (-1.0 if col == 0 else 1.0) * (ROAD_HALF * 0.42)
 		cs.pos = track_pts[idx] + right_of(idx) * lat
 		cs.heading = atan2(track_tan[idx].x, track_tan[idx].z)
 		cs.vel_heading = cs.heading

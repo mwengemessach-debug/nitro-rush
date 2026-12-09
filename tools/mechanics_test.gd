@@ -59,7 +59,10 @@ func _process(delta: float) -> void:
 			p.nitro = 0.1
 			g["cooldown"] = 0.0
 			main.call("tick_boost_gates", delta)
-			gate_fired = float(p.nitro) > 0.3
+			# assert the PAYOUT, not an absolute level: the nitro economy is
+			# tuned against the boost budget and the number moves when it does.
+			# A gate has to be worth at least a tenth of a bottle.
+			gate_fired = float(p.nitro) - 0.1 >= 0.10
 	# ---- 3. ghost gap readout
 	if f == 240:
 		main.set("ghost_gap", 14.5)

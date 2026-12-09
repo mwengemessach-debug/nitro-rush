@@ -333,7 +333,7 @@ func tick_near_miss(delta: float) -> void:
 		var d: float = player.pos.distance_to(c.pos)
 		if d < 3.05 and d > 1.35:
 			_near_cd = 0.9
-			player.nitro = minf(1.0, player.nitro + 0.10)
+			player.nitro = minf(1.0, player.nitro + 0.05)
 			shake = maxf(shake, 0.16)
 			flash("NEAR MISS  + NITRO", 0.7)
 			play_action("res://assets/sfx/whoosh.wav", -12.0)
@@ -484,7 +484,11 @@ func bank_drift(p: CarState) -> void:
 		p.drift_score = 0.0
 		return
 	var tier := drift_tier(p.drift_score)
-	var payout := int(p.drift_score * 9.0) * maxi(1, tier)
+	# Payout was score*9*tier, which banked ~50,000 every couple of seconds of
+	# drifting: a single race paid 287x the 140,000 prize for winning it, and
+	# every upgrade in the game was affordable before the first corner ended.
+	# Money now comes mostly from finishing; drifting is a tip, not a salary.
+	var payout := int(p.drift_score * 0.55) * maxi(1, tier)
 	p.nitro = min(1.0, p.nitro + 0.06 * float(tier))
 	career["drift_total"] = int(career.get("drift_total", 0)) + int(p.drift_score)
 	add_money(payout)

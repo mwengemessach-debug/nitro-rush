@@ -13,8 +13,13 @@ const ACCEL := 24.0
 const TURN_RATE := 1.6
 const DRIFT_TURN_RATE := 2.9
 var ROAD_HALF := 10.0
+# Nitro budget. A bottle is 3.6 s of boost at 0.28/s drain, and a race should
+# hand out roughly five bottles' worth across drifting, rings, near misses and
+# gates -- enough that a good driver boosts about a third of the lap, not all
+# of it. Measured: at DRIFT_FILL 0.32 and pickups at 0.34 the meter sat at 0.97
+# average and 87% of the race was spent with a full bottle nobody was using.
 const NITRO_DRAIN := 0.28
-const DRIFT_FILL := 0.32
+const DRIFT_FILL := 0.035
 const SEG := 4.0
 # --- feel pass (part p19). Cars now collide, walls cost speed, drifts pay.
 const CAR_RADIUS := 2.35
@@ -510,11 +515,16 @@ func build_cars() -> void:
 		add_child(cs.node)
 		cs.flame_l = cs.node.get_meta("flame_l")
 		cs.flame_r = cs.node.get_meta("flame_r")
+		# A proper staggered grid: two columns, each car 7 m behind and on the
+		# opposite side to the one in front of it. The old layout put cars in the
+		# same lane 7 m apart, and two of the five rivals were still in contact
+		# at the lights -- they spent the entire race crawling at 30 km/h in the
+		# barriers while the player drove off alone.
 		var row := k / 2
 		var col := k % 2
-		var back := float(row) * 7.0 + 3.0
+		var back := float(row) * 9.0 + 4.0
 		var idx := index_at_distance(track_len - back)
-		var lat := (0.5 if col == 0 else -0.5) * 5.0
+		var lat := (-1.0 if col == 0 else 1.0) * (ROAD_HALF * 0.42)
 		cs.pos = track_pts[idx] + right_of(idx) * lat
 		cs.heading = atan2(track_tan[idx].x, track_tan[idx].z)
 		cs.vel_heading = cs.heading
@@ -3276,7 +3286,7 @@ func tick_near_miss(delta: float) -> void:
 		var d: float = player.pos.distance_to(c.pos)
 		if d < 3.05 and d > 1.35:
 			_near_cd = 0.9
-			player.nitro = minf(1.0, player.nitro + 0.10)
+			player.nitro = minf(1.0, player.nitro + 0.05)
 			shake = maxf(shake, 0.16)
 			flash("NEAR MISS  + NITRO", 0.7)
 			play_action("res://assets/sfx/whoosh.wav", -12.0)
@@ -3427,7 +3437,11 @@ func bank_drift(p: CarState) -> void:
 		p.drift_score = 0.0
 		return
 	var tier := drift_tier(p.drift_score)
-	var payout := int(p.drift_score * 9.0) * maxi(1, tier)
+	# Payout was score*9*tier, which banked ~50,000 every couple of seconds of
+	# drifting: a single race paid 287x the 140,000 prize for winning it, and
+	# every upgrade in the game was affordable before the first corner ended.
+	# Money now comes mostly from finishing; drifting is a tip, not a salary.
+	var payout := int(p.drift_score * 0.55) * maxi(1, tier)
 	p.nitro = min(1.0, p.nitro + 0.06 * float(tier))
 	career["drift_total"] = int(career.get("drift_total", 0)) + int(p.drift_score)
 	add_money(payout)
@@ -4679,8 +4693,10 @@ func on_drift_banked(tier: int, metres: int = 0) -> void:
 		drift_chain = 1
 	_chain_pop = 0.45
 	if drift_chain >= 2:
-		# the money popup already shows the figure, so this only escalates
-		add_money(12000 * (drift_chain - 1))
+		# the money popup already shows the figure, so this only escalates.
+		# It used to add 12,000 per link on top of an already inflated drift
+		# payout; a chained corner was worth more than winning the race.
+		add_money(600 * (drift_chain - 1))
 		shake = maxf(shake, 0.35)
 
 
@@ -4709,7 +4725,7 @@ func draw_drift_chain(c: Control) -> void:
 ## respawn after a while, and refill boost when driven through.
 const PICKUP_COUNT := 14
 const PICKUP_RADIUS := 2.6
-const PICKUP_REFILL := 0.34
+const PICKUP_REFILL := 0.09
 var pickups: Array = []
 var _pickup_root: Node3D = null
 
@@ -4863,7 +4879,7 @@ func tick_boost_gates(delta: float) -> void:
 		var gap: float = absf(wrapf(float(g["prog"]) - player.prog, -track_len * 0.5, track_len * 0.5))
 		if gap < 3.2:
 			g["cooldown"] = 4.0
-			player.nitro = minf(1.0, player.nitro + 0.28)
+			player.nitro = minf(1.0, player.nitro + 0.14)
 			player.speed = minf(player.speed + 4.5, nitro_speed_of() + slip_bonus())
 			shake = maxf(shake, 0.14)
 			flash("BOOST", 0.55)
@@ -5500,14 +5516,26 @@ func _cell_key(gx: int, gz: int) -> String:
 var _travel_cell := Vector2i(999999, 999999)
 
 
+## Builds at most TRAVEL_CELLS_PER_SWEEP missing cells per call. The scan covers
+## an 9x9 grid and used to build every missing cell in a single frame: on the
+## first sweep after a chapter change that was ~40 MultiMesh allocations in one
+## update, measured at 1.7 ms peak -- a visible hitch, and exactly the kind of
+## thing that reads as a stutter on a phone. The grid refills over the next few
+## sweeps instead, which is invisible because the fog is already there.
+const TRAVEL_CELLS_PER_SWEEP := 2
+
+
 func _travel_scatter(around: Vector3) -> void:
 	if _travel_root == null or not is_instance_valid(_travel_root):
 		return
 	var span := int(ceil(TRAVEL_RANGE / TRAVEL_CELL))
 	var cx := int(floor(around.x / TRAVEL_CELL))
 	var cz := int(floor(around.z / TRAVEL_CELL))
+	var built := 0
 	for dx in range(-span, span + 1):
 		for dz in range(-span, span + 1):
+			if built >= TRAVEL_CELLS_PER_SWEEP:
+				break
 			var gx := cx + dx
 			var gz := cz + dz
 			var key := _cell_key(gx, gz)
@@ -5516,6 +5544,7 @@ func _travel_scatter(around: Vector3) -> void:
 			var cell := _make_travel_cell(gx, gz, key)
 			if cell != null:
 				_travel_cells[key] = cell
+				built += 1
 	# recycle: anything that has fallen a long way behind the camera
 	var cull := TRAVEL_RANGE * 1.45
 	var dead := []

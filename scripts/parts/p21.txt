@@ -252,8 +252,10 @@ func on_drift_banked(tier: int, metres: int = 0) -> void:
 		drift_chain = 1
 	_chain_pop = 0.45
 	if drift_chain >= 2:
-		# the money popup already shows the figure, so this only escalates
-		add_money(12000 * (drift_chain - 1))
+		# the money popup already shows the figure, so this only escalates.
+		# It used to add 12,000 per link on top of an already inflated drift
+		# payout; a chained corner was worth more than winning the race.
+		add_money(600 * (drift_chain - 1))
 		shake = maxf(shake, 0.35)
 
 
@@ -282,7 +284,7 @@ func draw_drift_chain(c: Control) -> void:
 ## respawn after a while, and refill boost when driven through.
 const PICKUP_COUNT := 14
 const PICKUP_RADIUS := 2.6
-const PICKUP_REFILL := 0.34
+const PICKUP_REFILL := 0.09
 var pickups: Array = []
 var _pickup_root: Node3D = null
 
@@ -436,7 +438,7 @@ func tick_boost_gates(delta: float) -> void:
 		var gap: float = absf(wrapf(float(g["prog"]) - player.prog, -track_len * 0.5, track_len * 0.5))
 		if gap < 3.2:
 			g["cooldown"] = 4.0
-			player.nitro = minf(1.0, player.nitro + 0.28)
+			player.nitro = minf(1.0, player.nitro + 0.14)
 			player.speed = minf(player.speed + 4.5, nitro_speed_of() + slip_bonus())
 			shake = maxf(shake, 0.14)
 			flash("BOOST", 0.55)

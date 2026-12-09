@@ -542,14 +542,26 @@ func _cell_key(gx: int, gz: int) -> String:
 var _travel_cell := Vector2i(999999, 999999)
 
 
+## Builds at most TRAVEL_CELLS_PER_SWEEP missing cells per call. The scan covers
+## an 9x9 grid and used to build every missing cell in a single frame: on the
+## first sweep after a chapter change that was ~40 MultiMesh allocations in one
+## update, measured at 1.7 ms peak -- a visible hitch, and exactly the kind of
+## thing that reads as a stutter on a phone. The grid refills over the next few
+## sweeps instead, which is invisible because the fog is already there.
+const TRAVEL_CELLS_PER_SWEEP := 2
+
+
 func _travel_scatter(around: Vector3) -> void:
 	if _travel_root == null or not is_instance_valid(_travel_root):
 		return
 	var span := int(ceil(TRAVEL_RANGE / TRAVEL_CELL))
 	var cx := int(floor(around.x / TRAVEL_CELL))
 	var cz := int(floor(around.z / TRAVEL_CELL))
+	var built := 0
 	for dx in range(-span, span + 1):
 		for dz in range(-span, span + 1):
+			if built >= TRAVEL_CELLS_PER_SWEEP:
+				break
 			var gx := cx + dx
 			var gz := cz + dz
 			var key := _cell_key(gx, gz)
@@ -558,6 +570,7 @@ func _travel_scatter(around: Vector3) -> void:
 			var cell := _make_travel_cell(gx, gz, key)
 			if cell != null:
 				_travel_cells[key] = cell
+				built += 1
 	# recycle: anything that has fallen a long way behind the camera
 	var cull := TRAVEL_RANGE * 1.45
 	var dead := []
