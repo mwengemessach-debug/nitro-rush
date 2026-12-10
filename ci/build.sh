@@ -82,6 +82,18 @@ echo "=== [6/7] Assemble game, import, test, export APK ==="
 cat scripts/parts/p*.txt > scripts/main.gd
 echo "main.gd assembled: $(wc -l < scripts/main.gd) lines"
 
+# Import BEFORE any gate runs. .import sidecars and .godot/ are gitignored, so
+# a clean clone has no imported audio at all: every audio_check assertion and
+# every play_action() silently no-ops. The import step used to live inside the
+# export section, i.e. after the gates, which made the audio gate report 15
+# failures in CI while passing locally on an already-imported tree.
+./godot --headless --import . > import_early.log 2>&1 || true
+if [ ! -d .godot/imported ]; then
+  echo "!!! IMPORT PRODUCED NO .godot/imported - assets would be missing at runtime"
+  exit 1
+fi
+echo "assets imported: $(ls .godot/imported | wc -l) files"
+
 # The soak test gates the build. If it fails, no APK is published -- an
 # untested binary reaching the release page is how the blank-screen build
 # shipped in the first place.
@@ -158,8 +170,11 @@ if [ "$RESULT_RC" -ne 0 ]; then
   exit 1
 fi
 echo "result card test passed"
-./godot --headless --path . tools/audio_check.tscn 2>&1 | tail -12
+./godot --headless --path . tools/audio_check.tscn 2>&1 | tee audio.log | tail -12
 AUD_RC=${PIPESTATUS[0]}
+if grep -q "AUDIO CHECKS FAILED" audio.log; then
+  AUD_RC=1
+fi
 if [ "$AUD_RC" -ne 0 ]; then
   echo "!!! AUDIO CHECKS FAILED (rc=$AUD_RC) - refusing to publish"
   exit 1

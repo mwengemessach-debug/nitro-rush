@@ -22,6 +22,14 @@ rng = np.random.default_rng(7)
 
 # ---------------------------------------------------------------- helpers
 def write_wav(path, data, stereo=False):
+    """Write 16-bit PCM and, for music, pin the Godot import to uncompressed.
+
+    Godot 4.7's WAV importer defaults to VRAM compression for loops, which is
+    lossy and cost these files ~0.2 of peak headroom: the same loop measured
+    peak 0.78 on disk and 1.00 after import, i.e. clipped, on a phone. Music
+    loops are small enough that compress/mode=0 costs nothing. The .import
+    sidecar is written here so a regeneration cannot silently undo it.
+    """
     data = np.clip(data, -1.0, 1.0)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     pcm = (data * 32767.0).astype(np.int16)
@@ -31,6 +39,12 @@ def write_wav(path, data, stereo=False):
         w.setframerate(SR)
         w.writeframes(pcm.tobytes())
     print(f"  {os.path.basename(path):26s} {len(data)/SR:6.2f}s")
+    sidecar = path + ".import"
+    if os.path.exists(sidecar):
+        txt = open(sidecar).read()
+        if "compress/mode=0" not in txt:
+            txt = txt.replace("compress/mode=2", "compress/mode=0").replace("compress/mode=1", "compress/mode=0")
+            open(sidecar, "w").write(txt)
 
 
 def t_axis(seconds):
