@@ -2804,6 +2804,7 @@ func _tick_story_step(step: String) -> void:
 		build_cars()
 	elif step == "district":
 		apply_district()
+		_set_music(music_for_district())
 	elif step == "names":
 		name_the_rivals()
 
@@ -2849,11 +2850,30 @@ var _built_chapter := -1
 ## Replaces the base game's oscillator with the generated engine, skid and
 ## music loops. Everything is played from res://assets so it ships in the APK.
 
+## One track per district archetype. The career used to play race_kampala.wav
+## on all seven circuits while menu_theme, race_highlands and victory sat in the
+## assets unreferenced -- three of the four loops in the game were dead weight,
+## and a seven-chapter career sounded like one song on loop. Each district now
+## picks its own, and the two new loops (owino, expressway, sipi) are generated
+## by tools/gen_audio.py.
 const MUSIC_TRACK := "res://assets/music/race_kampala.wav"
+const DISTRICT_MUSIC := {
+	"katwe": "res://assets/music/race_kampala.wav",
+	"owino": "res://assets/music/race_owino.wav",
+	"expressway": "res://assets/music/race_expressway.wav",
+	"namboole": "res://assets/music/race_highlands.wav",
+	"jinja": "res://assets/music/race_highlands.wav",
+	"sipi": "res://assets/music/race_sipi.wav",
+	"nakawa": "res://assets/music/race_kampala.wav",
+}
 
 var music_player: AudioStreamPlayer = null
 var action_player: AudioStreamPlayer = null
 var _music_started := false
+
+
+func music_for_district() -> String:
+	return str(DISTRICT_MUSIC.get(str(current_district().get("id", "katwe")), MUSIC_TRACK))
 
 
 func build_story_audio() -> void:
@@ -2862,10 +2882,22 @@ func build_story_audio() -> void:
 	music_player.bus = "Master"
 	music_player.volume_db = -13.0
 	add_child(music_player)
-	var track := _load_loop(MUSIC_TRACK)
-	if track != null:
-		music_player.stream = track
-		music_player.play()
+	_set_music(music_for_district())
+
+
+## Swaps the loop. Called on chapter change, where the district -- and so the
+## music -- changes. Restarting from zero is deliberate: a track that picks up
+## mid-phrase sounds like a radio, and this is a race start.
+func _set_music(path: String) -> void:
+	if music_player == null:
+		return
+	if music_player.playing and music_player.stream != null and music_player.stream.resource_path == path:
+		return
+	var track := _load_loop(path)
+	if track == null:
+		return
+	music_player.stream = track
+	music_player.play()
 
 	action_player = AudioStreamPlayer.new()
 	action_player.name = "Action"

@@ -354,7 +354,7 @@ def gen_menu_theme():
     buf = reverb(buf, 1.4, 0.3, seed=11)
     buf = lowpass_fft(buf, 7000)
     buf /= max(1e-9, np.max(np.abs(buf)))
-    write_wav(os.path.join(MUSIC_OUT, "menu_theme.wav"), make_loop(buf * 0.72, 0.4))
+    write_wav(os.path.join(MUSIC_OUT, "menu_theme.wav"), make_loop(master_loop(buf, 0.74, seed=11), 0.4))
 
 
 def gen_race_kampala():
@@ -371,7 +371,7 @@ def gen_race_kampala():
         for off in [0, 1.5, 2, 3.25]:
             t = t_axis(0.28)
             k = np.sin(2 * np.pi * (95 - 55 * t) * t) * np.exp(-t * 16)
-            add_at(buf, k, at + off * beat, 0.55)
+            add_at(buf, k, at + off * beat, 0.34)
         # shaker 16ths
         for i in range(16):
             t = t_axis(0.06)
@@ -383,21 +383,19 @@ def gen_race_kampala():
             f = midi(n)
             s = np.sin(2 * np.pi * f * t) + 0.4 * np.sin(2 * np.pi * f * 2 * t)
             s *= np.exp(-t * 7)
-            add_at(buf, s, at + off * beat, 0.34)
+            add_at(buf, s, at + off * beat, 0.22)
         # plucked guitar-ish arpeggio
         for i, n in enumerate([chord[1] + 12, chord[2] + 12, chord[3] + 12, chord[2] + 12]):
             t = t_axis(0.22)
             s = sawtooth_note(midi(n), 0.22) * np.exp(-t * 14)
-            add_at(buf, lowpass_fft(s, 2600), at + (i * 0.75) * beat, 0.075)
+            add_at(buf, lowpass_fft(s, 2600), at + (i * 0.75) * beat, 0.26)
         # pad every 2 bars
         if b % 2 == 0:
             for n in chord:
                 s = lowpass_fft(note(n + 12, beat * 8, "saw", 5), 1800) * adsr(beat * 8, 0.4, 0.8, 0.6, 1.2)
-                add_at(buf, s, at, 0.045)
-    buf = reverb(buf, 0.8, 0.18, seed=21)
-    buf = np.tanh(buf * 1.25)
-    buf /= max(1e-9, np.max(np.abs(buf)))
-    write_wav(os.path.join(MUSIC_OUT, "race_kampala.wav"), make_loop(buf * 0.78, 0.25))
+                add_at(buf, s, at, 0.11)
+    write_wav(os.path.join(MUSIC_OUT, "race_kampala.wav"),
+              make_loop(master_loop(buf, 0.78, 1.25, seed=21), 0.25))
 
 
 def gen_race_highlands():
@@ -413,7 +411,7 @@ def gen_race_highlands():
         for off in [0, 1.0, 2.0, 2.75, 3.5]:
             t = t_axis(0.24)
             k = np.sin(2 * np.pi * (110 - 70 * t) * t) * np.exp(-t * 18)
-            add_at(buf, k, at + off * beat, 0.5)
+            add_at(buf, k, at + off * beat, 0.22)
         for i in range(8):
             t = t_axis(0.05)
             h = highpass_fft(noise(0.05), 6500) * np.exp(-t * 70)
@@ -423,20 +421,141 @@ def gen_race_highlands():
             n = chord[0] - 12 + (12 if i % 4 == 3 else 0)
             t = t_axis(0.16)
             s = sawtooth_note(midi(n), 0.16) * np.exp(-t * 10)
-            add_at(buf, lowpass_fft(s, 900), at + i * beat / 2, 0.20)
+            add_at(buf, lowpass_fft(s, 900), at + i * beat / 2, 0.13)
         # arp lead
         for i, n in enumerate([chord[0] + 24, chord[1] + 24, chord[2] + 24, chord[1] + 24]):
             t = t_axis(0.18)
             s = square(midi(n) * t) * np.exp(-t * 12)
-            add_at(buf, lowpass_fft(s, 3400), at + i * beat, 0.055)
+            add_at(buf, lowpass_fft(s, 3400), at + i * beat, 0.19)
         if b % 2 == 1:
             for n in chord:
                 s = lowpass_fft(note(n, beat * 4, "saw", 7), 1500) * adsr(beat * 4, 0.3, 0.5, 0.5, 0.8)
-                add_at(buf, s, at, 0.04)
+                add_at(buf, s, at, 0.10)
     buf = reverb(buf, 0.7, 0.16, seed=31)
     buf = np.tanh(buf * 1.3)
     buf /= max(1e-9, np.max(np.abs(buf)))
-    write_wav(os.path.join(MUSIC_OUT, "race_highlands.wav"), make_loop(buf * 0.78, 0.25))
+    write_wav(os.path.join(MUSIC_OUT, "race_highlands.wav"), make_loop(master_loop(buf, 0.78, seed=31), 0.25))
+
+
+def master_loop(buf, ceiling=0.78, drive=1.0, seed=3):
+    """Master a music loop: gentle drive, reverb, then normalise to a target
+    PEAK rather than to full scale.
+
+    This is the fix for a real bug. The four music loops were shipped with an
+    RMS of 0.86-0.90 and a peak of 1.00, i.e. they were clipped into a wall of
+    distortion: a listener heard a square wave over a beat, not a track. The
+    generator produces a healthy mix (peak ~0.7, RMS ~0.14), so the clipped
+    files were stale assets that never got regenerated. Everything now goes
+    through one master stage with a peak ceiling well below full scale, and
+    tools/audio_check.gd asserts it so the mistake cannot come back silently.
+    """
+    buf = reverb(buf, 0.8, 0.18, seed=seed) if drive <= 1.0 else reverb(buf, 1.1, 0.22, seed=seed)
+    if drive != 1.0:
+        buf = np.tanh(buf * drive)
+    peak = max(1e-9, float(np.max(np.abs(buf))))
+    return buf * (ceiling / peak)
+
+
+def gen_race_owino():
+    """Market district: faster, busier, a marimba-ish top line over an
+    eight-beat baile groove -- the tightest circuit gets the busiest track."""
+    bars, bpm = 16, 132
+    beat = 60.0 / bpm
+    dur = bars * 4 * beat
+    buf = np.zeros(int(SR * dur))
+    prog = [[52, 55, 59, 62], [52, 55, 59, 62], [50, 53, 57, 60], [48, 52, 55, 59]]
+    for b in range(bars):
+        at = b * 4 * beat
+        chord = prog[(b // 2) % 4]
+        for off in [0, 1.25, 2, 3.5]:
+            t = t_axis(0.24)
+            k = np.sin(2 * np.pi * (110 - 70 * t) * t) * np.exp(-t * 22)
+            add_at(buf, k, at + off * beat, 0.5)
+        for i in range(16):
+            if i % 4 == 2:
+                continue
+            t = t_axis(0.05)
+            sh = highpass_fft(noise(0.05), 6000) * np.exp(-t * 70)
+            add_at(buf, sh, at + i * beat / 4, 0.09 if i % 2 else 0.04)
+        # marimba line: short, hard attack, odd-order harmonics
+        for i, n in enumerate([chord[1] + 12, chord[2] + 12, chord[0] + 24, chord[3] + 12]):
+            t = t_axis(0.18)
+            f = midi(n)
+            m = (np.sin(2 * np.pi * f * t) + 0.35 * np.sin(2 * np.pi * f * 4 * t)
+                 + 0.12 * np.sin(2 * np.pi * f * 10 * t))
+            add_at(buf, m * np.exp(-t * 22), at + (i * 0.5 + 0.25) * beat, 0.40)
+        for off, n in [(0.75, chord[0] - 12), (1.5, chord[0] - 12), (2.5, chord[0] - 5)]:
+            t = t_axis(0.22)
+            f = midi(n)
+            s = (np.sin(2 * np.pi * f * t) + 0.5 * np.sin(2 * np.pi * f * 3 * t)) * np.exp(-t * 11)
+            add_at(buf, s, at + off * beat, 0.13)
+    write_wav(os.path.join(MUSIC_OUT, "race_owino.wav"), make_loop(master_loop(buf, 0.78, seed=33), 0.25))
+
+
+def gen_race_expressway():
+    """Night toll road: half-time, wide, arpeggiated. Long straights want a
+    track that breathes instead of a track that pokes you."""
+    bars, bpm = 16, 112
+    beat = 60.0 / bpm
+    dur = bars * 4 * beat
+    buf = np.zeros(int(SR * dur))
+    prog = [[45, 52, 57, 60], [45, 52, 57, 60], [43, 50, 55, 59], [41, 48, 53, 57]]
+    for b in range(bars):
+        at = b * 4 * beat
+        chord = prog[(b // 2) % 4]
+        for off in [0, 2.5]:
+            t = t_axis(0.5)
+            k = np.sin(2 * np.pi * (70 - 40 * t) * t) * np.exp(-t * 9)
+            add_at(buf, k, at + off * beat, 0.30)
+        for i in range(16):
+            t = t_axis(0.04)
+            hh = highpass_fft(noise(0.04), 7000) * np.exp(-t * 90)
+            add_at(buf, hh, at + i * beat / 4, 0.055 if i % 2 else 0.025)
+        # wide 16th arpeggio, softly filtered, panned by index (mono summed here)
+        for i, n in enumerate([chord[1] + 12, chord[2] + 12, chord[3] + 12, chord[2] + 12]):
+            for step in range(4):
+                t = t_axis(0.20)
+                s = note(n + 12, 0.20, "tri", 4) * np.exp(-t * 9)
+                add_at(buf, lowpass_fft(s, 3200), at + (i + step * 4) * beat / 4, 0.16)
+        if b % 4 == 0:
+            for n in chord:
+                s = lowpass_fft(note(n + 12, beat * 16, "saw", 6), 1500) * adsr(beat * 16, 1.2, 1.5, 0.55, 2.0)
+                add_at(buf, s, at, 0.12)
+    write_wav(os.path.join(MUSIC_OUT, "race_expressway.wav"), make_loop(master_loop(buf, 0.76, seed=44), 0.35))
+
+
+def gen_race_sipi():
+    """Cliff road at dawn: hand percussion, a pentatonic kalimba, no bass
+    drop. The one place in the career that is allowed to be pretty."""
+    bars, bpm = 16, 118
+    beat = 60.0 / bpm
+    dur = bars * 4 * beat
+    buf = np.zeros(int(SR * dur))
+    pent = [62, 65, 67, 69, 72, 74, 77, 79]
+    for b in range(bars):
+        at = b * 4 * beat
+        r = np.random.default_rng(500 + b)
+        for i in range(16):
+            if r.random() < 0.35:
+                continue
+            t = t_axis(0.07)
+            conga = np.sin(2 * np.pi * 180 * t) * np.exp(-t * 30) + 0.3 * highpass_fft(noise(0.07), 2500) * np.exp(-t * 60)
+            add_at(buf, conga, at + i * beat / 4, 0.16 if i % 4 == 0 else 0.08)
+        for off in [0, 2]:
+            t = t_axis(0.35)
+            k = np.sin(2 * np.pi * (85 - 45 * t) * t) * np.exp(-t * 12)
+            add_at(buf, k, at + off * beat, 0.26)
+        for i in range(4):
+            n = pent[(b * 3 + i * 2) % len(pent)]
+            t = t_axis(0.34)
+            f = midi(n)
+            s = (np.sin(2 * np.pi * f * t) + 0.22 * np.sin(2 * np.pi * f * 3.02 * t)) * np.exp(-t * 8)
+            add_at(buf, s, at + (i * 1.0 + 0.5) * beat, 0.30)
+        if b % 4 == 0:
+            for n in [50, 57, 62]:
+                s = lowpass_fft(note(n + 12, beat * 16, "tri", 5), 2200) * adsr(beat * 16, 1.5, 2.0, 0.5, 2.5)
+                add_at(buf, s, at, 0.10)
+    write_wav(os.path.join(MUSIC_OUT, "race_sipi.wav"), make_loop(master_loop(buf, 0.76, seed=55), 0.4))
 
 
 def gen_victory():
@@ -452,8 +571,8 @@ def gen_victory():
     cheer = lowpass_fft(noise(1.6), 3000) * (0.4 + 0.6 * np.sin(np.pi * t / 1.6)) * 0.16
     add_at(buf, cheer, 0.4, 1.0)
     buf = reverb(buf, 1.6, 0.32, seed=41)
-    buf /= max(1e-9, np.max(np.abs(buf)))
-    write_wav(os.path.join(MUSIC_OUT, "victory.wav"), env_fade(buf * 0.85, 0.02, 0.6))
+    peak = max(1e-9, float(np.max(np.abs(buf))))
+    write_wav(os.path.join(MUSIC_OUT, "victory.wav"), env_fade(buf * (0.80 / peak), 0.02, 0.6))
 
 
 def main():
@@ -476,6 +595,9 @@ def main():
     gen_menu_theme()
     gen_race_kampala()
     gen_race_highlands()
+    gen_race_owino()
+    gen_race_expressway()
+    gen_race_sipi()
     gen_victory()
     print("done")
 

@@ -158,6 +158,13 @@ if [ "$RESULT_RC" -ne 0 ]; then
   exit 1
 fi
 echo "result card test passed"
+./godot --headless --path . tools/audio_check.tscn 2>&1 | tail -12
+AUD_RC=${PIPESTATUS[0]}
+if [ "$AUD_RC" -ne 0 ]; then
+  echo "!!! AUDIO CHECKS FAILED (rc=$AUD_RC) - refusing to publish"
+  exit 1
+fi
+echo "audio checks passed"
 ./godot --headless --path . tools/mechanics_test.tscn 2>&1 | tail -10
 TEST_RC=${PIPESTATUS[0]}
 if [ "$TEST_RC" -ne 0 ]; then

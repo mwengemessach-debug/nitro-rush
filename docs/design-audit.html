@@ -97,6 +97,8 @@
   <tr><td>Wall contacts by a competent driver</td><td class="num">0</td><td class="num mid">0 clean, walls if you overdrive</td><td>Tracks should punish ambition</td></tr>
   <tr><td>Lap time spent slow enough to need a braking point</td><td class="num bad">4 %</td><td class="num good">40 % (street) / 9 % (expressway)</td><td>Contrast is the sensation being sold</td></tr>
   <tr><td>Rivals able to use the game's central mechanic (drift)</td><td class="num bad">no</td><td class="num good">yes</td><td>A rival that cannot drift is scenery</td></tr>
+  <tr><td>Music loop peak / RMS</td><td class="num bad">1.00 / 0.86 (clipped)</td><td class="num good">0.78 / 0.17</td><td>Headroom under 0 dBFS, or it is not music</td></tr>
+  <tr><td>Distinct music tracks actually played</td><td class="num bad">1 of 4 on disk</td><td class="num good">5, one per district</td><td>Asphalt scores every location</td></tr>
   <tr><td>Rivals that finished the race</td><td class="num bad">0 of 4</td><td class="num good">2 of 4 within 0.6 s of the player</td><td>—</td></tr>
   <tr><td>Winner's margin over 2nd</td><td class="num bad">a third of a lap</td><td class="num good">0.1 s</td><td>Asphalt engineers a last-corner photo finish</td></tr>
 </table>
@@ -199,8 +201,8 @@
     <td><strong>Audio</strong></td>
     <td>Licensed music, layered engine, announcer</td>
     <td>Music is the brand; engine note is the hero</td>
-    <td>12 one-shot/loop WAVs, engine + wind + skid loops, no music at all</td>
-    <td class="bad">The largest single presentation gap. A racing game with no music reads as a prototype instantly.</td>
+    <td>12 SFX + 4 music loops, but the loops were clipped and 3 of the 4 were never played</td>
+    <td class="bad">Was the largest presentation gap. Measured: the shipped loops sat at RMS 0.86 with a peak of 1.00 — a wall of distortion — and six of seven districts played the same track while three sat unreferenced. Both fixed and now gated in CI.</td>
   </tr>
   <tr>
     <td><strong>Controls</strong></td>
@@ -241,8 +243,19 @@
   <p><strong>Measured after.</strong> Katwe is 40 % slow / 46 % fast by lap time; the expressway is 9 % / 78 %. The tightest hairpin is 22 m, which is an 88 km/h corner against a 252 km/h top speed. A race is now 80 s with the player's speed spread <strong>0–60: 0 %, 60–120: 22 %, 120–180: 17 %, 180–240: 14 %, 240+: 47 %</strong> instead of 71 % in one band. Drifting fell from 71 % of the race to 41 % — it is now a corner decision, not the default state. And the field trades the lead: the position trace alternates 1st/2nd/3rd through the race instead of reading 1 from the first corner to the flag.</p>
 </div>
 
-<h3><span class="tag p1">P1</span> Sound: a music bed, and an engine that has gears</h3>
-<p>Twelve effects and no music. Add one looping music bed per district archetype (two are enough: a daytime Afro-electronic loop and a night loop), and pitch the engine loop against a gear table so the note climbs and resets. Cost is content, not code; the payoff is that the game stops sounding unfinished.</p>
+<div class="card">
+  <h3><span class="tag p1">P1 · shipped</span> The music was clipped, and most of it was never played</h3>
+  <div class="b4">
+    <div><div class="lbl">Symptom</div>“It sounds like a prototype” — which this audit originally wrote off as “no music”.</div>
+    <div><div class="lbl">Measurement</div>The four shipped loops sat at <strong>RMS 0.86–0.90 with a peak of 1.00</strong>: a near-square wave. A listener was hearing distortion over a beat, not a track. Separately, <strong>six of seven districts played the same loop</strong> while `menu_theme`, `race_highlands` and `victory` sat in the assets unreferenced.</div>
+  </div>
+  <p><strong>Cause.</strong> Stale assets: the generator (<code>tools/gen_audio.py</code>) produces a healthy mix — I measured its own bus at peak 0.70, RMS 0.14 — but the WAVs in the repo had never been regenerated from it. Adding to that, the code hardcoded one track for the whole career.</p>
+  <p><strong>The change.</strong> Every loop now goes through one master stage with a peak ceiling, the <em>stems were rebalanced</em> (the melodic layer sat ~20 dB below the kick: the race tracks were 86–96 % bass energy, i.e. a drum with no tune), two new loops were composed for the districts that needed their own character, and <strong>each district now selects its own track</strong>, swapped on chapter change.</p>
+  <p><strong>And it is gated.</strong> <code>tools/audio_check.tscn</code> reads the actual WAVs off disk and asserts: not clipped, sane RMS, loop-length, every district resolves to a real file, at least four distinct tracks in use. It runs in CI before the build. An audio bug is silent in the literal sense — nothing crashes and every other test passes — which is exactly why it needs a test of its own.</p>
+</div>
+
+<h3><span class="tag p1">P1</span> An engine that has gears</h3>
+<p>The engine note is a pitch-shifted loop. Add a gear table so the note climbs and resets through the speed range, and drop the wind loop under it at high speed. That is the difference between a hum and a car.</p>
 
 <h3><span class="tag p1">P1</span> Make the field race the player, not the track</h3>
 <p>Rivals now drift and now run at 96–102 % of the player's attainable speed, so the pack is in the mirrors instead of a third of a lap behind. The next step is to bind that pace to the player's <em>own best lap</em> rather than to the car's ceiling: a rival should sit within 2–4 % of your pace, so improving makes the field better and a mistake costs you a place. That is what produces the “one more go” feeling both references are built on.</p>
@@ -263,11 +276,11 @@
   <tr><td>Speed sensation</td><td class="num">4</td><td>Was 2. Real corners, a real grip limit, 47 % of the race above 240 km/h</td></tr>
   <tr><td>Race tension</td><td class="num">4</td><td>Was 1 (broken field). Lost the audit race by 0.6 s to two rivals</td></tr>
   <tr><td>Progression</td><td class="num">2.5</td><td>Was 1 (economy inverted). Now paced; no second car yet</td></tr>
-  <tr><td>Presentation</td><td class="num">3</td><td>Strong art direction, thin geometry, no music</td></tr>
+  <tr><td>Presentation</td><td class="num">3.5</td><td>Strong art direction and real music now; geometry still thin</td></tr>
   <tr><td>Controls</td><td class="num">4</td><td>Device-verified, custom, at parity with the references</td></tr>
   <tr><td>Performance</td><td class="num">4.5</td><td>The engineering strength of the project</td></tr>
   <tr><td>Identity</td><td class="num">5</td><td>Nobody else is making a Kampala street racer; it wears it everywhere</td></tr>
-  <tr><th>Overall</th><th class="num">4.0</th><th>Was 2.3 at the start of this audit</th></tr>
+  <tr><th>Overall</th><th class="num">4.2</th><th>Was 2.3 at the start of this audit</th></tr>
 </table>
 
 <h2>7. How to re-run this audit</h2>
