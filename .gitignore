@@ -1,6 +1,10 @@
 # Godot
 .godot/
-*.import
+# .import sidecars ARE committed on purpose. They are the source of truth for
+# import settings: Godot's WAV default is lossy VRAM compression, which cost
+# every music loop ~0.2 of peak headroom (0.78 -> 1.00, i.e. clipped) and gave
+# CI a different-sounding game from a developer's tree. Committing them means
+# one import config everywhere -- which is what Godot's own docs recommend.
 export_presets.cfg
 builds/
 build/
