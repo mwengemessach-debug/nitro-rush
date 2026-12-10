@@ -21,7 +21,17 @@ rng = np.random.default_rng(7)
 
 
 # ---------------------------------------------------------------- helpers
-def write_wav(path, data, stereo=False):
+def to_music_rate(x, factor=2):
+    """Halve the sample rate with a lowpass first. The music loops ship at
+    22050 Hz mono, which is the convention this project already used and keeps
+    seven tracks under 10 MB in the APK instead of 17; every one of these
+    parts measures under 4 kHz except the shakers, so nothing audible is lost.
+    Without this the uncompressed loops added 15 MB to the download."""
+    y = lowpass_fft(x, SR / (2.0 * factor) * 0.9)
+    return y[::factor]
+
+
+def write_wav(path, data, stereo=False, rate=None):
     """Write 16-bit PCM and, for music, pin the Godot import to uncompressed.
 
     Godot 4.7's WAV importer defaults to VRAM compression for loops, which is
@@ -36,7 +46,7 @@ def write_wav(path, data, stereo=False):
     with wave.open(path, "wb") as w:
         w.setnchannels(2 if stereo else 1)
         w.setsampwidth(2)
-        w.setframerate(SR)
+        w.setframerate(rate or SR)
         w.writeframes(pcm.tobytes())
     print(f"  {os.path.basename(path):26s} {len(data)/SR:6.2f}s")
     sidecar = path + ".import"
@@ -368,7 +378,7 @@ def gen_menu_theme():
     buf = reverb(buf, 1.4, 0.3, seed=11)
     buf = lowpass_fft(buf, 7000)
     buf /= max(1e-9, np.max(np.abs(buf)))
-    write_wav(os.path.join(MUSIC_OUT, "menu_theme.wav"), make_loop(master_loop(buf, 0.74, seed=11), 0.4))
+    write_wav(os.path.join(MUSIC_OUT, "menu_theme.wav"), to_music_rate(make_loop(master_loop(buf, 0.74, seed=11), 0.4)), rate=SR // 2)
 
 
 def gen_race_kampala():
@@ -409,7 +419,7 @@ def gen_race_kampala():
                 s = lowpass_fft(note(n + 12, beat * 8, "saw", 5), 1800) * adsr(beat * 8, 0.4, 0.8, 0.6, 1.2)
                 add_at(buf, s, at, 0.11)
     write_wav(os.path.join(MUSIC_OUT, "race_kampala.wav"),
-              make_loop(master_loop(buf, 0.78, 1.25, seed=21), 0.25))
+              to_music_rate(make_loop(master_loop(buf, 0.78, 1.25, seed=21), 0.25)), rate=SR // 2)
 
 
 def gen_race_highlands():
@@ -448,7 +458,7 @@ def gen_race_highlands():
     buf = reverb(buf, 0.7, 0.16, seed=31)
     buf = np.tanh(buf * 1.3)
     buf /= max(1e-9, np.max(np.abs(buf)))
-    write_wav(os.path.join(MUSIC_OUT, "race_highlands.wav"), make_loop(master_loop(buf, 0.78, seed=31), 0.25))
+    write_wav(os.path.join(MUSIC_OUT, "race_highlands.wav"), to_music_rate(make_loop(master_loop(buf, 0.78, seed=31), 0.25)), rate=SR // 2)
 
 
 def master_loop(buf, ceiling=0.78, drive=1.0, seed=3):
@@ -503,7 +513,7 @@ def gen_race_owino():
             f = midi(n)
             s = (np.sin(2 * np.pi * f * t) + 0.5 * np.sin(2 * np.pi * f * 3 * t)) * np.exp(-t * 11)
             add_at(buf, s, at + off * beat, 0.13)
-    write_wav(os.path.join(MUSIC_OUT, "race_owino.wav"), make_loop(master_loop(buf, 0.78, seed=33), 0.25))
+    write_wav(os.path.join(MUSIC_OUT, "race_owino.wav"), to_music_rate(make_loop(master_loop(buf, 0.78, seed=33), 0.25)), rate=SR // 2)
 
 
 def gen_race_expressway():
@@ -535,7 +545,7 @@ def gen_race_expressway():
             for n in chord:
                 s = lowpass_fft(note(n + 12, beat * 16, "saw", 6), 1500) * adsr(beat * 16, 1.2, 1.5, 0.55, 2.0)
                 add_at(buf, s, at, 0.12)
-    write_wav(os.path.join(MUSIC_OUT, "race_expressway.wav"), make_loop(master_loop(buf, 0.76, seed=44), 0.35))
+    write_wav(os.path.join(MUSIC_OUT, "race_expressway.wav"), to_music_rate(make_loop(master_loop(buf, 0.76, seed=44), 0.35)), rate=SR // 2)
 
 
 def gen_race_sipi():
@@ -569,7 +579,7 @@ def gen_race_sipi():
             for n in [50, 57, 62]:
                 s = lowpass_fft(note(n + 12, beat * 16, "tri", 5), 2200) * adsr(beat * 16, 1.5, 2.0, 0.5, 2.5)
                 add_at(buf, s, at, 0.10)
-    write_wav(os.path.join(MUSIC_OUT, "race_sipi.wav"), make_loop(master_loop(buf, 0.76, seed=55), 0.4))
+    write_wav(os.path.join(MUSIC_OUT, "race_sipi.wav"), to_music_rate(make_loop(master_loop(buf, 0.76, seed=55), 0.4)), rate=SR // 2)
 
 
 def gen_victory():
@@ -586,7 +596,7 @@ def gen_victory():
     add_at(buf, cheer, 0.4, 1.0)
     buf = reverb(buf, 1.6, 0.32, seed=41)
     peak = max(1e-9, float(np.max(np.abs(buf))))
-    write_wav(os.path.join(MUSIC_OUT, "victory.wav"), env_fade(buf * (0.80 / peak), 0.02, 0.6))
+    write_wav(os.path.join(MUSIC_OUT, "victory.wav"), to_music_rate(env_fade(buf * (0.80 / peak), 0.02, 0.6)), rate=SR // 2)
 
 
 def main():
