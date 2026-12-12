@@ -180,7 +180,20 @@ if [ "$AUD_RC" -ne 0 ]; then
   exit 1
 fi
 echo "audio checks passed"
-./godot --headless --path . tools/mechanics_test.tscn 2>&1 | tail -10
+# Field gate: all four rivals must finish every circuit, and none may lap more
+# than 1.45x the circuit's ideal. Before this gate existed, every overtake
+# counted as a takedown and two of four rivals were a lap down at the flag.
+FIELD_BAD=0
+for CH in 0 1 2 3 4 5 6; do
+  ./godot --headless --path . tools/field_test.tscn -- --chapter=$CH >> field.log 2>&1 || FIELD_BAD=1
+done
+grep -E "PASS|FAIL" field.log | tail -16
+if [ "$FIELD_BAD" != "0" ]; then
+  echo "!!! FIELD TEST FAILED - the rivals do not race - refusing to publish"
+  exit 1
+fi
+echo "field checks passed"
+./godot --headless --path . tools/mechanics_test.tscn 2>&1 | tee mech.log | tail -20
 TEST_RC=${PIPESTATUS[0]}
 if [ "$TEST_RC" -ne 0 ]; then
   echo "!!! MECHANICS TEST FAILED (rc=$TEST_RC) - refusing to publish"

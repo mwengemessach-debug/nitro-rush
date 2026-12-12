@@ -12,6 +12,7 @@ var phase := 0
 var lap_times := {}
 var target := 100000.0
 var _forced := -1.0
+var _chapter := 0
 var _track_stuck := false
 
 func _ready() -> void:
@@ -26,6 +27,8 @@ func _ready() -> void:
 			_forced = float(s.split("=")[1])
 		if s.begins_with("--laps="):
 			target = float(s.split("=")[1])
+		if s.begins_with("--chapter="):
+			_chapter = int(s.split("=")[1])
 
 func _process(_d: float) -> void:
 	f += 1
@@ -40,6 +43,9 @@ func _process(_d: float) -> void:
 			main.call("close_garage")
 			return
 		if st == 0:
+			main.set("chapter_index", _chapter)
+			main.call("rebuild_world_for_chapter", false)
+			main.call("build_cars")
 			main.call("begin_story")
 			return
 		if st != 2:
