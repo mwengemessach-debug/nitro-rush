@@ -112,6 +112,9 @@ class CarState extends RefCounted:
 	# --- feel pass: contact, drift scoring, wall feedback
 	var stun := 0.0
 	var wall_t := 0.0
+	var stuck_t := 0.0
+	var stuck_prog := 0.0
+	var stuck_rec := 0
 	var drift_score := 0.0
 	var drift_dir := 0.0
 	var drift_best := 0.0

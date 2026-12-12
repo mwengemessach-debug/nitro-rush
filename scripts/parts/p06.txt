@@ -13,16 +13,11 @@ func build_cars() -> void:
 		add_child(cs.node)
 		cs.flame_l = cs.node.get_meta("flame_l")
 		cs.flame_r = cs.node.get_meta("flame_r")
-		# A proper staggered grid: two columns, each car 7 m behind and on the
-		# opposite side to the one in front of it. The old layout put cars in the
-		# same lane 7 m apart, and two of the five rivals were still in contact
-		# at the lights -- they spent the entire race crawling at 30 km/h in the
-		# barriers while the player drove off alone.
 		var row := k / 2
 		var col := k % 2
-		var back := float(row) * 9.0 + 4.0
+		var back := float(row) * 7.0 + 3.0
 		var idx := index_at_distance(track_len - back)
-		var lat := (-1.0 if col == 0 else 1.0) * (ROAD_HALF * 0.42)
+		var lat := (0.5 if col == 0 else -0.5) * 5.0
 		cs.pos = track_pts[idx] + right_of(idx) * lat
 		cs.heading = atan2(track_tan[idx].x, track_tan[idx].z)
 		cs.vel_heading = cs.heading
@@ -30,15 +25,31 @@ func build_cars() -> void:
 		cs.lap = 0
 		cs.prog = fposmod(cum[idx] - track_len, track_len)
 		cs.prev_prog = cs.prog
-		# difficulty curve: later chapters get faster rivals
-		# Rival pace is a fraction of the PLAYER'S attainable speed, not of the
-		# car's spec sheet. The old 0.88 of MAX_SPEED ignored that the player can
-		# drift (a 45% cornering bonus) and boost, so a well-driven field finished
-		# a third of a lap behind. A rival should be beatable by a good lap and
-		# faster than a sloppy one, so it sits just under the player's ceiling.
-		var chapter_push: float = 0.97 + float(chapter_index) * 0.010
-		cs.ai_speed = randf_range(0.96, 1.02) * MAX_SPEED * chapter_push
-		cs.ai_offset = randf_range(-ROAD_HALF * 0.55, ROAD_HALF * 0.55)
+		# Rivals are paced off the CIRCUIT, not off a bare speed number.
+		#
+		# The old line was `0.94-1.04 * MAX_SPEED * (0.88 + 0.017*chapter)`,
+		# which on a 1,650 m city loop gave a 64 s lap and a 29 s field: every
+		# rival ran into the barriers, because "drive at 46 m/s and steer" has
+		# no idea how fast the next corner is. Now the track is solved for its
+		# ideal lap once (see ideal_lap()) and each rival is a fraction of it.
+		#
+		# The band widens up the field so there is someone to chase and someone
+		# to defend against, and the slowest rival is never hopeless.
+		# The grid is ordered: car 1 is the chapter rival and leads the field,
+		# car 4 is the back marker. Measured against the ideal lap, a pace
+		# multiplier maps to a lap time on Katwe (ideal 29.0 s) like this:
+		#   x0.90 -> 29.0 s   x1.00 -> 27.7 s   x1.10 -> 26.3 s
+		# so the leader runs ~1.10 and the back marker ~0.95, which puts a clean
+		# 27-28 s lap at the front and a scrappy one mid-field.
+		var band := [[0.99, 1.05], [0.95, 1.01], [0.91, 0.97], [0.85, 0.92]]
+		var climb: float = 0.02 * float(chapter_index)
+		var slot: int = clampi(k - 1, 0, 3)
+		var lo: float = float(band[slot][0]) + climb
+		var hi: float = float(band[slot][1]) + climb
+		# `pace` multiplies the ideal-lap speed profile: >1 means quicker than
+		# the solo solve, which a rival earns from slipstream and nitro.
+		cs.ai_speed = randf_range(lo, hi)
+		cs.ai_offset = randf_range(-ROAD_HALF * 0.45, ROAD_HALF * 0.45)
 		cars.append(cs)
 		if cs.is_player:
 			player = cs

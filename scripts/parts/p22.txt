@@ -1836,6 +1836,9 @@ var _ghost_rec_t := 0.0
 var _ghost_sample := 0
 var _ghost_lap_start := 0.0
 var _best_lap_by_track := {}
+# cached solve of the current circuit's ideal lap; invalidated by track length
+var _ideal_vmax := PackedFloat32Array()
+var _ideal_len := -1.0
 
 
 func _ghost_file() -> String:

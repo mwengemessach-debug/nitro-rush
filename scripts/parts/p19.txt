@@ -133,6 +133,65 @@ func buy_upgrade(id: String) -> String:
 	return ""
 
 
+# ------------------------------------------------------- rivals pace model
+## The fastest a car *can* lap this circuit, per metre: a cornering ceiling at
+## every point from the bend over the next 25 m, then an acceleration pass
+## forward and a braking pass backward. This is the track's honest lap, and it
+## is what rival pace is scaled against, so a rival is "95% of a perfect lap"
+## rather than a bare speed number that says nothing about the circuit.
+func ideal_lap() -> Dictionary:
+	var n := n_pts
+	if n < 8 or track_len <= 1.0:
+		return {"time": 60.0, "vmax": PackedFloat32Array()}
+	var ds: float = track_len / float(n)
+	var lat: float = lat_grip() * 1.45
+	# Nick the top speed a driver actually averages, not the nitro peak. Using
+	# nitro_speed_of() here (331 km/h) made the ideal lap a number nobody could
+	# approach: rivals have no nitro supply, so they measured 73-80% of a target
+	# that assumed permanent boost, and the whole field looked slow.
+	var vtop: float = top_speed() * 1.12
+	var acc: float = ACCEL * accel_mul()
+	var brk: float = ACCEL * 1.4
+	var vmax := PackedFloat32Array()
+	vmax.resize(n)
+	for i in n:
+		var a: Vector3 = track_tan[i]
+		var b: Vector3 = track_tan[(i + maxi(2, int(25.0 / ds))) % n]
+		var bend: float = absf(angle_diff(atan2(b.x, b.z), atan2(a.x, a.z)))
+		var r: float = 25.0 / maxf(bend, 0.0001)
+		vmax[i] = minf(vtop, sqrt(lat * r))
+	for k in 2:
+		for i in n:
+			var j: int = (i + 1) % n
+			vmax[j] = minf(vmax[j], sqrt(vmax[i] * vmax[i] + 2.0 * acc * ds))
+	for k in 2:
+		for i in n:
+			var j: int = (i + 1) % n
+			vmax[i] = minf(vmax[i], sqrt(vmax[j] * vmax[j] + 2.0 * brk * ds))
+	var t := 0.0
+	for i in n:
+		t += ds / maxf(1.0, vmax[i])
+	return {"time": t, "vmax": vmax}
+
+
+## Cornering ceiling at a point, from the ideal-lap solve. Rivals cap themselves
+## at this every frame: the reason the whole field used to sail into hairpins at
+## 190 km/h and bounce off the barrier -- and so stop being a race -- is that
+## "drive at 1.0 x ai_speed and steer" has no notion of how fast the corner is.
+func corner_cap(at_prog: float) -> float:
+	if _ideal_vmax.is_empty() or _ideal_len != track_len:
+		var il := ideal_lap()
+		_ideal_vmax = il["vmax"]
+		_ideal_len = track_len
+	var i: int = index_at_distance(at_prog)
+	# The vmax array already contains a backward braking pass, so reading it at
+	# the car's own position makes the AI brake *before* the corner rather than
+	# in it. Reading the raw cornering limit instead was the difference between
+	# a rival that laps cleanly and one that arrives at 300 km/h, runs wide and
+	# spends most of the lap pinned against the barrier clamp.
+	return float(_ideal_vmax[clampi(i, 0, _ideal_vmax.size() - 1)]) * 1.18
+
+
 # ------------------------------------------------------------ derived stats
 func top_speed() -> float:
 	return MAX_SPEED * (1.0 + 0.05 * float(upg("engine")))
@@ -203,10 +262,32 @@ func resolve_contacts(delta: float) -> void:
 			# both lose a little momentum - trading paint costs you
 			a.speed *= 0.985
 			b.speed *= 0.985
-			if rel > 4.0 and a.speed > b.speed + 6.0 and b.stun <= 0.0:
+			# A takedown used to fire on "I am faster than you and closing",
+			# which is true of EVERY OVERTAKE. The player merely passing the
+			# field took out all four rivals: each lost 58% of its speed, ate a
+			# 1.6 s stun and got a random heading spin, so two of them were still
+			# a lap down at the flag and the race had no field left in it.
+			#
+			# A takedown is now a deliberate rear-end shunt: you have to be
+			# genuinely faster, actually closing, and lined up behind the car -
+			# within 30 degrees of its heading. Side-by-side contact is just
+			# contact.
+			if rel > 7.0 and a.speed > b.speed + 9.0 and b.stun <= 0.0 and _lined_up(a, b):
 				takedown(b, a)
-			elif rel < -4.0 and b.speed > a.speed + 6.0 and a.stun <= 0.0:
+			elif rel < -7.0 and b.speed > a.speed + 9.0 and a.stun <= 0.0 and _lined_up(b, a):
 				takedown(a, b)
+
+
+## Is the attacker pointing at the victim's tail? A shunt from behind reads as a
+## takedown; a clip alongside it does not.
+func _lined_up(by: CarState, victim: CarState) -> bool:
+	var h: float = absf(angle_diff(by.heading, victim.heading))
+	if h > 0.30:
+		return false
+	var fwd := Vector3(sin(victim.heading), 0.0, cos(victim.heading))
+	var to_victim: Vector3 = victim.pos - by.pos
+	to_victim.y = 0.0
+	return fwd.dot(to_victim.normalized()) > 0.85
 
 
 func takedown(victim: CarState, by: CarState) -> void:
@@ -214,7 +295,7 @@ func takedown(victim: CarState, by: CarState) -> void:
 	# spin, and the camera takes a hit so the player feels they did something.
 	victim.stun = 1.6
 	victim.speed *= 0.42
-	victim.heading += randf_range(-0.9, 0.9)
+	victim.heading += randf_range(-0.35, 0.35)
 	victim.drifting = false
 	victim.drift_score = 0.0
 	shake = maxf(shake, 0.72)

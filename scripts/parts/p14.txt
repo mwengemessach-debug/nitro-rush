@@ -4,26 +4,83 @@ func angle_diff(a: float, b: float) -> float:
 	return wrapf(a - b, -PI, PI)
 
 
+## A rival that has been pinned for a couple of seconds -- against a barrier, in
+## a pile-up behind a stopped car, or facing the wrong way after a big hit -- is
+## put back on its line. Without this the field silently shrinks: measured, two
+## of the four rivals finished a 3-lap race and the other two were still on lap
+## 2 when the flag fell. Arcade racers all do this; players never notice it.
+func recover_rival(c: CarState, delta: float) -> bool:
+	# Progress, not speed: a rival grinding along a barrier at 40 km/h, or
+	# circling after being spun by a collision, is still "moving" and would
+	# never trip a speed test. Measured twice, some rivals were taking 60 s to
+	# lap a circuit the leaders did in 26 s, and nothing recovered them.
+	c.stuck_t += delta
+	if c.stuck_t < 2.5:
+		return false
+	var moved: float = fposmod(c.prog - c.stuck_prog, track_len)
+	c.stuck_prog = c.prog
+	c.stuck_t = 0.0
+	if moved > 20.0:
+		return false
+	c.stuck_rec += 1
+	var idx: int = index_at_distance(c.prog)
+	c.pos = point_at_distance(c.prog)
+	c.heading = atan2(track_tan[idx].x, track_tan[idx].z)
+	c.vel_heading = c.heading
+	c.speed = 12.0
+	c.slip = 0.0
+	c.drifting = false
+	c.stun = 0.0
+	c.into_wall = 0.0
+	return true
+
+
 func step_ai(c: CarState, delta: float) -> void:
+	if recover_rival(c, delta):
+		return
 	if c.stun > 0.0:
 		c.speed = move_toward(c.speed, MAX_SPEED * 0.3, 30.0 * delta)
 		advance(c, delta, false)
 		return
-	# ---- pace: rubber band, but gentler than before so wins feel earned
+	# ---- pace: a fraction of the circuit's ideal speed AT THIS POINT
+	#
+	# ai_speed used to be an absolute m/s figure and the AI drove at it through
+	# a hairpin as happily as down a straight, so rivals spent the race in the
+	# barrier and the field was 35 s behind. Now ai_speed is a multiplier on the
+	# cornering ceiling, which means every rival brakes for the corner, and one
+	# that is 0.95 laps like a clean fast driver rather than like a runaway.
+	var pv: float = corner_cap(c.prog)
 	var gap: float = player.prog - c.prog
-	var bias: float = clampf(gap / 90.0, -0.10, 0.16)
-	var target: float = c.ai_speed * (1.0 + bias)
+	# rubber band: catches a rival up when it is behind, eases when it is ahead.
+	# Deliberately shallow -- a field that teleports to your bumper is not a race.
+	var bias: float = clampf(gap / 120.0, -0.09, 0.13)
+	var target: float = pv * c.ai_speed * (1.0 + bias)
 	# ---- nitro: rivals burn it out of corners like a real racer
-	if c.nitro > 0.45 and absf(angle_bend(c.prog, 70.0)) < 0.30 and c.speed > target * 0.9:
+	# Rivals used to refill at 0.05/s -- a 20 s wait per bar -- while the player
+	# earns nitro from every drift and gate, so the AI could never use its own
+	# boost and lost ~15% of its lap on the straights. They now charge at a rate
+	# comparable to a driver who is drifting the corners, and spend it sparingly.
+	if c.nitro > 0.30 and absf(angle_bend(c.prog, 70.0)) < 0.30 and c.speed > target * 0.9:
 		c.nitro = maxf(0.0, c.nitro - NITRO_DRAIN * 0.8 * delta)
 		target *= 1.22
 		c.boost_look = true
 	else:
 		c.boost_look = false
-		c.nitro = minf(1.0, c.nitro + 0.05 * delta)
-	c.speed = move_toward(c.speed, target, (16.0 if c.boost_look else 20.0) * delta)
+		c.nitro = minf(1.0, c.nitro + 0.13 * delta)
+	# braking harder than accelerating is what makes a rival look like it is
+	# racing the circuit instead of the throttle
+	var rate: float = (16.0 if c.boost_look else 20.0) if target >= c.speed else 26.0
+	c.speed = move_toward(c.speed, target, rate * delta)
 	# ---- steering: aim down the road, on a personal line
-	var look_d: float = clamp(c.speed * 0.55, 8.0, 70.0)
+	#
+	# Lookahead shrinks through a corner. A pure-pursuit driver looking 15 m
+	# ahead in a hairpin turns late and runs wide, and running wide here means
+	# the barrier clamp, which costs speed every frame it touches. Measured:
+	# rivals were riding 6.9 m of a 7.4 m road and losing ~15% of the lap to
+	# grazes nobody could see. Looking less far ahead when the corner ceiling
+	# is far below the car's speed keeps the line honest.
+	var tight: float = clampf((c.speed - pv) / maxf(pv, 1.0), 0.0, 1.0)
+	var look_d: float = clamp(c.speed * (0.55 - 0.28 * tight), 6.0, 70.0)
 	var aim := c.prog + look_d
 	var pt := point_at_distance(aim)
 	var idx := index_at_distance(aim)
@@ -37,8 +94,9 @@ func step_ai(c: CarState, delta: float) -> void:
 			var lat_gap: float = other.pos.distance_to(point_at_distance(other.prog))
 			if absf(other.ai_offset - c.ai_offset) < 3.4 or lat_gap < 3.0:
 				var side := 1.0 if c.ai_offset >= other.ai_offset else -1.0
-				want_offset = clampf(other.ai_offset + side * 4.2, -ROAD_HALF * 0.62, ROAD_HALF * 0.62)
+				want_offset = clampf(other.ai_offset + side * 4.2, -ROAD_HALF * 0.50, ROAD_HALF * 0.50)
 				break
+	want_offset = clampf(want_offset, -ROAD_HALF * 0.50, ROAD_HALF * 0.50)
 	c.ai_offset = lerpf(c.ai_offset, want_offset, delta * 1.8)
 	pt += right_of(idx) * c.ai_offset
 	var want := atan2(pt.x - c.pos.x, pt.z - c.pos.z)

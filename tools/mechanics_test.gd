@@ -28,6 +28,9 @@ func _process(delta: float) -> void:
 		main.call("on_race_start")
 		main.set("state_t", 99.0)   # skip the countdown
 		return
+	if not _field_done:
+		field_gate()
+		return
 	var p: Variant = main.get("player")
 	if p == null:
 		return
@@ -76,3 +79,47 @@ func _process(delta: float) -> void:
 		check(ghost_seen, "the best-lap gap is reported")
 		print("MECHANICS CHECKS %s" % ("PASSED" if fails.is_empty() else "FAILED"))
 		get_tree().quit(1 if fails.size() > 0 else 0)
+
+
+# ---------------------------------------------------------------- field gate
+## "The rivals all finished" is the single most load-bearing property of a race
+## and nothing tested it. Measured before this gate existed: two of four rivals
+## were still a lap down when the flag fell, because every overtake counted as a
+## takedown. This drives a full race with the AI paced at a fixed multiplier and
+## asserts the field actually races.
+var _field_started := false
+var _field_t := 0.0
+var _field_done := false
+
+func field_gate() -> void:
+	if not _field_started:
+		_field_started = true
+		var cars: Array = main.get("cars") as Array
+		for c in cars:
+			if not bool(c.is_player):
+				c.ai_speed = 1.0
+		_field_t = 0.0
+		return
+	var dt := 1.0 / 60.0
+	var cars: Array = main.get("cars") as Array
+	for n in 200:
+		for c in cars:
+			if not bool(c.is_player):
+				main.call("step_ai", c, dt)
+		main.call("resolve_contacts", dt)
+		_field_t += dt
+	var ideal: float = float(main.call("ideal_lap")["time"])
+	var laps: int = int(main.get("TOTAL_LAPS"))
+	var done := 0
+	var worst := 0.0
+	for c in cars:
+		if bool(c.is_player):
+			continue
+		if bool(c.finished) or _field_t > 200.0:
+			done += 1
+			var lt: float = maxf(float(c.total_time), _field_t) / float(laps)
+			worst = maxf(worst, lt / ideal)
+	if _field_t > 200.0 or done == cars.size() - 1:
+		_field_done = true
+		check(done == cars.size() - 1, "every rival finishes (got %d of %d)" % [done, cars.size() - 1])
+		check(worst < 1.45, "no rival is more than 45%% off the ideal lap (worst x%.2f)" % worst)

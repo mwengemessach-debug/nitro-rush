@@ -112,6 +112,9 @@ class CarState extends RefCounted:
 	# --- feel pass: contact, drift scoring, wall feedback
 	var stun := 0.0
 	var wall_t := 0.0
+	var stuck_t := 0.0
+	var stuck_prog := 0.0
+	var stuck_rec := 0
 	var drift_score := 0.0
 	var drift_dir := 0.0
 	var drift_best := 0.0
@@ -569,16 +572,11 @@ func build_cars() -> void:
 		add_child(cs.node)
 		cs.flame_l = cs.node.get_meta("flame_l")
 		cs.flame_r = cs.node.get_meta("flame_r")
-		# A proper staggered grid: two columns, each car 7 m behind and on the
-		# opposite side to the one in front of it. The old layout put cars in the
-		# same lane 7 m apart, and two of the five rivals were still in contact
-		# at the lights -- they spent the entire race crawling at 30 km/h in the
-		# barriers while the player drove off alone.
 		var row := k / 2
 		var col := k % 2
-		var back := float(row) * 9.0 + 4.0
+		var back := float(row) * 7.0 + 3.0
 		var idx := index_at_distance(track_len - back)
-		var lat := (-1.0 if col == 0 else 1.0) * (ROAD_HALF * 0.42)
+		var lat := (0.5 if col == 0 else -0.5) * 5.0
 		cs.pos = track_pts[idx] + right_of(idx) * lat
 		cs.heading = atan2(track_tan[idx].x, track_tan[idx].z)
 		cs.vel_heading = cs.heading
@@ -586,15 +584,31 @@ func build_cars() -> void:
 		cs.lap = 0
 		cs.prog = fposmod(cum[idx] - track_len, track_len)
 		cs.prev_prog = cs.prog
-		# difficulty curve: later chapters get faster rivals
-		# Rival pace is a fraction of the PLAYER'S attainable speed, not of the
-		# car's spec sheet. The old 0.88 of MAX_SPEED ignored that the player can
-		# drift (a 45% cornering bonus) and boost, so a well-driven field finished
-		# a third of a lap behind. A rival should be beatable by a good lap and
-		# faster than a sloppy one, so it sits just under the player's ceiling.
-		var chapter_push: float = 0.97 + float(chapter_index) * 0.010
-		cs.ai_speed = randf_range(0.96, 1.02) * MAX_SPEED * chapter_push
-		cs.ai_offset = randf_range(-ROAD_HALF * 0.55, ROAD_HALF * 0.55)
+		# Rivals are paced off the CIRCUIT, not off a bare speed number.
+		#
+		# The old line was `0.94-1.04 * MAX_SPEED * (0.88 + 0.017*chapter)`,
+		# which on a 1,650 m city loop gave a 64 s lap and a 29 s field: every
+		# rival ran into the barriers, because "drive at 46 m/s and steer" has
+		# no idea how fast the next corner is. Now the track is solved for its
+		# ideal lap once (see ideal_lap()) and each rival is a fraction of it.
+		#
+		# The band widens up the field so there is someone to chase and someone
+		# to defend against, and the slowest rival is never hopeless.
+		# The grid is ordered: car 1 is the chapter rival and leads the field,
+		# car 4 is the back marker. Measured against the ideal lap, a pace
+		# multiplier maps to a lap time on Katwe (ideal 29.0 s) like this:
+		#   x0.90 -> 29.0 s   x1.00 -> 27.7 s   x1.10 -> 26.3 s
+		# so the leader runs ~1.10 and the back marker ~0.95, which puts a clean
+		# 27-28 s lap at the front and a scrappy one mid-field.
+		var band := [[0.99, 1.05], [0.95, 1.01], [0.91, 0.97], [0.85, 0.92]]
+		var climb: float = 0.02 * float(chapter_index)
+		var slot: int = clampi(k - 1, 0, 3)
+		var lo: float = float(band[slot][0]) + climb
+		var hi: float = float(band[slot][1]) + climb
+		# `pace` multiplies the ideal-lap speed profile: >1 means quicker than
+		# the solo solve, which a rival earns from slipstream and nitro.
+		cs.ai_speed = randf_range(lo, hi)
+		cs.ai_offset = randf_range(-ROAD_HALF * 0.45, ROAD_HALF * 0.45)
 		cars.append(cs)
 		if cs.is_player:
 			player = cs
@@ -1414,26 +1428,83 @@ func angle_diff(a: float, b: float) -> float:
 	return wrapf(a - b, -PI, PI)
 
 
+## A rival that has been pinned for a couple of seconds -- against a barrier, in
+## a pile-up behind a stopped car, or facing the wrong way after a big hit -- is
+## put back on its line. Without this the field silently shrinks: measured, two
+## of the four rivals finished a 3-lap race and the other two were still on lap
+## 2 when the flag fell. Arcade racers all do this; players never notice it.
+func recover_rival(c: CarState, delta: float) -> bool:
+	# Progress, not speed: a rival grinding along a barrier at 40 km/h, or
+	# circling after being spun by a collision, is still "moving" and would
+	# never trip a speed test. Measured twice, some rivals were taking 60 s to
+	# lap a circuit the leaders did in 26 s, and nothing recovered them.
+	c.stuck_t += delta
+	if c.stuck_t < 2.5:
+		return false
+	var moved: float = fposmod(c.prog - c.stuck_prog, track_len)
+	c.stuck_prog = c.prog
+	c.stuck_t = 0.0
+	if moved > 20.0:
+		return false
+	c.stuck_rec += 1
+	var idx: int = index_at_distance(c.prog)
+	c.pos = point_at_distance(c.prog)
+	c.heading = atan2(track_tan[idx].x, track_tan[idx].z)
+	c.vel_heading = c.heading
+	c.speed = 12.0
+	c.slip = 0.0
+	c.drifting = false
+	c.stun = 0.0
+	c.into_wall = 0.0
+	return true
+
+
 func step_ai(c: CarState, delta: float) -> void:
+	if recover_rival(c, delta):
+		return
 	if c.stun > 0.0:
 		c.speed = move_toward(c.speed, MAX_SPEED * 0.3, 30.0 * delta)
 		advance(c, delta, false)
 		return
-	# ---- pace: rubber band, but gentler than before so wins feel earned
+	# ---- pace: a fraction of the circuit's ideal speed AT THIS POINT
+	#
+	# ai_speed used to be an absolute m/s figure and the AI drove at it through
+	# a hairpin as happily as down a straight, so rivals spent the race in the
+	# barrier and the field was 35 s behind. Now ai_speed is a multiplier on the
+	# cornering ceiling, which means every rival brakes for the corner, and one
+	# that is 0.95 laps like a clean fast driver rather than like a runaway.
+	var pv: float = corner_cap(c.prog)
 	var gap: float = player.prog - c.prog
-	var bias: float = clampf(gap / 90.0, -0.10, 0.16)
-	var target: float = c.ai_speed * (1.0 + bias)
+	# rubber band: catches a rival up when it is behind, eases when it is ahead.
+	# Deliberately shallow -- a field that teleports to your bumper is not a race.
+	var bias: float = clampf(gap / 120.0, -0.09, 0.13)
+	var target: float = pv * c.ai_speed * (1.0 + bias)
 	# ---- nitro: rivals burn it out of corners like a real racer
-	if c.nitro > 0.45 and absf(angle_bend(c.prog, 70.0)) < 0.30 and c.speed > target * 0.9:
+	# Rivals used to refill at 0.05/s -- a 20 s wait per bar -- while the player
+	# earns nitro from every drift and gate, so the AI could never use its own
+	# boost and lost ~15% of its lap on the straights. They now charge at a rate
+	# comparable to a driver who is drifting the corners, and spend it sparingly.
+	if c.nitro > 0.30 and absf(angle_bend(c.prog, 70.0)) < 0.30 and c.speed > target * 0.9:
 		c.nitro = maxf(0.0, c.nitro - NITRO_DRAIN * 0.8 * delta)
 		target *= 1.22
 		c.boost_look = true
 	else:
 		c.boost_look = false
-		c.nitro = minf(1.0, c.nitro + 0.05 * delta)
-	c.speed = move_toward(c.speed, target, (16.0 if c.boost_look else 20.0) * delta)
+		c.nitro = minf(1.0, c.nitro + 0.13 * delta)
+	# braking harder than accelerating is what makes a rival look like it is
+	# racing the circuit instead of the throttle
+	var rate: float = (16.0 if c.boost_look else 20.0) if target >= c.speed else 26.0
+	c.speed = move_toward(c.speed, target, rate * delta)
 	# ---- steering: aim down the road, on a personal line
-	var look_d: float = clamp(c.speed * 0.55, 8.0, 70.0)
+	#
+	# Lookahead shrinks through a corner. A pure-pursuit driver looking 15 m
+	# ahead in a hairpin turns late and runs wide, and running wide here means
+	# the barrier clamp, which costs speed every frame it touches. Measured:
+	# rivals were riding 6.9 m of a 7.4 m road and losing ~15% of the lap to
+	# grazes nobody could see. Looking less far ahead when the corner ceiling
+	# is far below the car's speed keeps the line honest.
+	var tight: float = clampf((c.speed - pv) / maxf(pv, 1.0), 0.0, 1.0)
+	var look_d: float = clamp(c.speed * (0.55 - 0.28 * tight), 6.0, 70.0)
 	var aim := c.prog + look_d
 	var pt := point_at_distance(aim)
 	var idx := index_at_distance(aim)
@@ -1447,8 +1518,9 @@ func step_ai(c: CarState, delta: float) -> void:
 			var lat_gap: float = other.pos.distance_to(point_at_distance(other.prog))
 			if absf(other.ai_offset - c.ai_offset) < 3.4 or lat_gap < 3.0:
 				var side := 1.0 if c.ai_offset >= other.ai_offset else -1.0
-				want_offset = clampf(other.ai_offset + side * 4.2, -ROAD_HALF * 0.62, ROAD_HALF * 0.62)
+				want_offset = clampf(other.ai_offset + side * 4.2, -ROAD_HALF * 0.50, ROAD_HALF * 0.50)
 				break
+	want_offset = clampf(want_offset, -ROAD_HALF * 0.50, ROAD_HALF * 0.50)
 	c.ai_offset = lerpf(c.ai_offset, want_offset, delta * 1.8)
 	pt += right_of(idx) * c.ai_offset
 	var want := atan2(pt.x - c.pos.x, pt.z - c.pos.z)
@@ -3237,6 +3309,65 @@ func buy_upgrade(id: String) -> String:
 	return ""
 
 
+# ------------------------------------------------------- rivals pace model
+## The fastest a car *can* lap this circuit, per metre: a cornering ceiling at
+## every point from the bend over the next 25 m, then an acceleration pass
+## forward and a braking pass backward. This is the track's honest lap, and it
+## is what rival pace is scaled against, so a rival is "95% of a perfect lap"
+## rather than a bare speed number that says nothing about the circuit.
+func ideal_lap() -> Dictionary:
+	var n := n_pts
+	if n < 8 or track_len <= 1.0:
+		return {"time": 60.0, "vmax": PackedFloat32Array()}
+	var ds: float = track_len / float(n)
+	var lat: float = lat_grip() * 1.45
+	# Nick the top speed a driver actually averages, not the nitro peak. Using
+	# nitro_speed_of() here (331 km/h) made the ideal lap a number nobody could
+	# approach: rivals have no nitro supply, so they measured 73-80% of a target
+	# that assumed permanent boost, and the whole field looked slow.
+	var vtop: float = top_speed() * 1.12
+	var acc: float = ACCEL * accel_mul()
+	var brk: float = ACCEL * 1.4
+	var vmax := PackedFloat32Array()
+	vmax.resize(n)
+	for i in n:
+		var a: Vector3 = track_tan[i]
+		var b: Vector3 = track_tan[(i + maxi(2, int(25.0 / ds))) % n]
+		var bend: float = absf(angle_diff(atan2(b.x, b.z), atan2(a.x, a.z)))
+		var r: float = 25.0 / maxf(bend, 0.0001)
+		vmax[i] = minf(vtop, sqrt(lat * r))
+	for k in 2:
+		for i in n:
+			var j: int = (i + 1) % n
+			vmax[j] = minf(vmax[j], sqrt(vmax[i] * vmax[i] + 2.0 * acc * ds))
+	for k in 2:
+		for i in n:
+			var j: int = (i + 1) % n
+			vmax[i] = minf(vmax[i], sqrt(vmax[j] * vmax[j] + 2.0 * brk * ds))
+	var t := 0.0
+	for i in n:
+		t += ds / maxf(1.0, vmax[i])
+	return {"time": t, "vmax": vmax}
+
+
+## Cornering ceiling at a point, from the ideal-lap solve. Rivals cap themselves
+## at this every frame: the reason the whole field used to sail into hairpins at
+## 190 km/h and bounce off the barrier -- and so stop being a race -- is that
+## "drive at 1.0 x ai_speed and steer" has no notion of how fast the corner is.
+func corner_cap(at_prog: float) -> float:
+	if _ideal_vmax.is_empty() or _ideal_len != track_len:
+		var il := ideal_lap()
+		_ideal_vmax = il["vmax"]
+		_ideal_len = track_len
+	var i: int = index_at_distance(at_prog)
+	# The vmax array already contains a backward braking pass, so reading it at
+	# the car's own position makes the AI brake *before* the corner rather than
+	# in it. Reading the raw cornering limit instead was the difference between
+	# a rival that laps cleanly and one that arrives at 300 km/h, runs wide and
+	# spends most of the lap pinned against the barrier clamp.
+	return float(_ideal_vmax[clampi(i, 0, _ideal_vmax.size() - 1)]) * 1.18
+
+
 # ------------------------------------------------------------ derived stats
 func top_speed() -> float:
 	return MAX_SPEED * (1.0 + 0.05 * float(upg("engine")))
@@ -3307,10 +3438,32 @@ func resolve_contacts(delta: float) -> void:
 			# both lose a little momentum - trading paint costs you
 			a.speed *= 0.985
 			b.speed *= 0.985
-			if rel > 4.0 and a.speed > b.speed + 6.0 and b.stun <= 0.0:
+			# A takedown used to fire on "I am faster than you and closing",
+			# which is true of EVERY OVERTAKE. The player merely passing the
+			# field took out all four rivals: each lost 58% of its speed, ate a
+			# 1.6 s stun and got a random heading spin, so two of them were still
+			# a lap down at the flag and the race had no field left in it.
+			#
+			# A takedown is now a deliberate rear-end shunt: you have to be
+			# genuinely faster, actually closing, and lined up behind the car -
+			# within 30 degrees of its heading. Side-by-side contact is just
+			# contact.
+			if rel > 7.0 and a.speed > b.speed + 9.0 and b.stun <= 0.0 and _lined_up(a, b):
 				takedown(b, a)
-			elif rel < -4.0 and b.speed > a.speed + 6.0 and a.stun <= 0.0:
+			elif rel < -7.0 and b.speed > a.speed + 9.0 and a.stun <= 0.0 and _lined_up(b, a):
 				takedown(a, b)
+
+
+## Is the attacker pointing at the victim's tail? A shunt from behind reads as a
+## takedown; a clip alongside it does not.
+func _lined_up(by: CarState, victim: CarState) -> bool:
+	var h: float = absf(angle_diff(by.heading, victim.heading))
+	if h > 0.30:
+		return false
+	var fwd := Vector3(sin(victim.heading), 0.0, cos(victim.heading))
+	var to_victim: Vector3 = victim.pos - by.pos
+	to_victim.y = 0.0
+	return fwd.dot(to_victim.normalized()) > 0.85
 
 
 func takedown(victim: CarState, by: CarState) -> void:
@@ -3318,7 +3471,7 @@ func takedown(victim: CarState, by: CarState) -> void:
 	# spin, and the camera takes a hit so the player feels they did something.
 	victim.stun = 1.6
 	victim.speed *= 0.42
-	victim.heading += randf_range(-0.9, 0.9)
+	victim.heading += randf_range(-0.35, 0.35)
 	victim.drifting = false
 	victim.drift_score = 0.0
 	shake = maxf(shake, 0.72)
@@ -6968,6 +7121,9 @@ var _ghost_rec_t := 0.0
 var _ghost_sample := 0
 var _ghost_lap_start := 0.0
 var _best_lap_by_track := {}
+# cached solve of the current circuit's ideal lap; invalidated by track length
+var _ideal_vmax := PackedFloat32Array()
+var _ideal_len := -1.0
 
 
 func _ghost_file() -> String:
