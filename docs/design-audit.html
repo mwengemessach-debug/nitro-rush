@@ -257,8 +257,21 @@
 <h3><span class="tag p1">P1</span> An engine that has gears</h3>
 <p>The engine note is a pitch-shifted loop. Add a gear table so the note climbs and resets through the speed range, and drop the wind loop under it at high speed. That is the difference between a hum and a car.</p>
 
-<h3><span class="tag p1">P1</span> Make the field race the player, not the track</h3>
-<p>Rivals now drift and now run at 96–102 % of the player's attainable speed, so the pack is in the mirrors instead of a third of a lap behind. The next step is to bind that pace to the player's <em>own best lap</em> rather than to the car's ceiling: a rival should sit within 2–4 % of your pace, so improving makes the field better and a mistake costs you a place. That is what produces the “one more go” feeling both references are built on.</p>
+<div class="card">
+  <h3><span class="tag p0">P0 · shipped</span> The field could not race, and passing a rival took it out of the race</h3>
+  <div class="b4">
+    <div><div class="lbl">Symptom</div>“The AI is not really there” — a race you win by default.</div>
+    <div><div class="lbl">Measurement</div>Two of four rivals were <strong>still a lap down</strong> when the flag fell. Not slow: absent.</div>
+  </div>
+  <p><strong>Cause, and it is a one-line one.</strong> A takedown fired whenever one car was 6 m/s faster than another <em>and closing</em> — which is true of every overtake that has ever happened. So the player simply driving past the field cost every rival 58 % of its speed, a 1.6 s stun and a random 0.9 rad spin of its heading. Passing people was quietly deleting them.</p>
+  <p>Under that sat a second problem: rival pace was a bare speed number (<code>0.94–1.04 × MAX_SPEED</code> with a chapter climb). On a 1,643 m circuit whose ideal lap is 26 s, that is a 64 s lap, and it means the AI drove at 46 m/s into hairpins with no idea how fast the corner was.</p>
+  <p><strong>The change.</strong> A takedown now needs a genuine shunt: 7 m/s closing, 9 m/s faster, lined up within 17° behind the victim. Side-by-side contact is just contact. And rivals are paced off the <em>circuit</em>: the track is solved once for its ideal lap (cornering ceiling per metre, forward acceleration pass, backward braking pass) and each rival is a fraction of that profile, read at its own position so it brakes <em>before</em> the corner. The grid is ordered fastest-first, so the chapter rival leads. Rivals also now have a nitro supply comparable to a driver who drifts the corners — they had 0.05/s, a 20 s wait per bar, while the player earns it from every drift.</p>
+  <p><strong>Result.</strong> The field finishes within a few seconds of the player on all seven circuits, and the four rivals lap at 0.82–1.06× the ideal.</p>
+  <p><strong>Gated per circuit.</strong> <code>tools/field_test</code> simulates a full race on each of the seven circuits and fails the build if any rival fails to finish or laps more than 1.45× the ideal. Restoring the old takedown rule makes it fail at 1.6×.</p>
+</div>
+
+<h3><span class="tag p1">P1</span> Now bind that pace to your own best lap</h3>
+<p>Rivals sit at a fixed fraction of the <em>circuit</em>. The last step is to bind them to <em>you</em>: a rival within 2–4 % of your last best lap on this track, so improving makes the field better and one mistake costs you a place. That is what produces the “one more go” feeling both references are built on, and it is the difference between a field that is fast and a field that is <em>yours</em>.</p>
 
 <h3><span class="tag p1">P1</span> A second car</h3>
 <p>The upgrade catalogue is deep enough to sustain a career, but there is nothing to buy it <em>for</em>. Two more chassis with genuinely different handling (a heavier top-speed car, a light drift car) turns the garage from a stat screen into a choice, and gives the 7-chapter story a reward at the end of it.</p>
