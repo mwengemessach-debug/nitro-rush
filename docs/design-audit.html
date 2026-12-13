@@ -270,11 +270,21 @@
   <p><strong>Gated per circuit.</strong> <code>tools/field_test</code> simulates a full race on each of the seven circuits and fails the build if any rival fails to finish or laps more than 1.45× the ideal. Restoring the old takedown rule makes it fail at 1.6×.</p>
 </div>
 
-<h3><span class="tag p1">P1</span> Now bind that pace to your own best lap</h3>
-<p>Rivals sit at a fixed fraction of the <em>circuit</em>. The last step is to bind them to <em>you</em>: a rival within 2–4 % of your last best lap on this track, so improving makes the field better and one mistake costs you a place. That is what produces the “one more go” feeling both references are built on, and it is the difference between a field that is fast and a field that is <em>yours</em>.</p>
+<div class="card">
+  <h3><span class="tag p1">P1 · shipped</span> Rivals now follow your own best lap</h3>
+  <div class="b4">
+    <div><div class="lbl">Symptom</div>A race you win by ten seconds forever, or one you can never win.</div>
+    <div><div class="lbl">Cause</div>The field sat at a fixed fraction of the <em>circuit's</em> ideal lap — a property of the track, not of you.</div>
+  </div>
+  <p><strong>The change.</strong> The reference is now your best lap on that circuit: pole sits 1.5 % inside it, the back marker 8 % behind. Improve by a second and the whole field comes with you, which is what makes the next lap worth driving. Measured: a stored 31.0 s best gives a field lapping 30.0–32.4; a stored 24.0 s best gives 24.3–25.5. A brand-new career has no lap to measure, so the first race is set from the circuit — the field still leads, so it is a race and not a walkover.</p>
+  <p><strong>Two traps found by measuring.</strong> Pace→lap is not reciprocal: the old <code>ideal/target</code> was a straight hyperbola, while the real curve is steep below the ideal lap and flat above it, and the old form under-paced the field by 20 %. And a stored lap was read with the district key while it is written with the chapter key — a feature that ships completely inert because two dictionaries look alike.</p>
+</div>
 
-<h3><span class="tag p1">P1</span> A second car</h3>
-<p>The upgrade catalogue is deep enough to sustain a career, but there is nothing to buy it <em>for</em>. Two more chassis with genuinely different handling (a heavier top-speed car, a light drift car) turns the garage from a stat screen into a choice, and gives the 7-chapter story a reward at the end of it.</p>
+<div class="card">
+  <h3><span class="tag p1">P1 · shipped</span> A second car, and a trade you can feel</h3>
+  <p>The garage sells the <strong>Kampala Vaan</strong> (220,000): more top end (294 km/h against 277), less grip (17.1 against 19.0), slower steering. With the same bot on the same circuits the two are level on the tight Katwe loop and the vaan is <strong>1.4 % quicker on the open expressway</strong> — the choice depends on the circuit, which is the difference between a decision and a stat. The first tuning was strictly worse everywhere (79.0 s vs 80.9 on Katwe, 144.3 vs 145.8 on the open road): a trap purchase, so it was retuned rather than shipped.</p>
+  <p>Under it, three bugs the change exposed: the garage laid out at <code>min(w,h)/720</code> while it painted at <code>h/720</code>, so on a portrait phone every label was 78 % larger than its box and the whole screen overlapped itself; <code>owned_chassis</code> round-trips through JSON as floats, so the game charged 220,000 <em>again</em> for a car already owned; and the cloud save body carried none of the garage, so a restore on a new device would silently delete the purchase.</p>
+</div>
 
 <h3><span class="tag p2">P2</span> Presentation depth, when the mechanics are done</h3>
 <p>Silhouette the car (a real roofline and wheel arches, not a box), and put two or three hero landmarks per district tall enough to be seen from anywhere on the circuit — a landmark is what makes a corner memorable, and memorable corners are what players describe to each other. Fill the sky while you are there: a third of the frame is currently a flat single-colour field, and a cheap two-stop gradient plus a band of parallax cloud would cost almost nothing and buy more atmosphere than any other change on this list.</p>
@@ -288,12 +298,12 @@
   <tr><td>Handling feel</td><td class="num">4.5</td><td>The slip model plus a grip limit: the drift is now a decision with a payoff</td></tr>
   <tr><td>Speed sensation</td><td class="num">4</td><td>Was 2. Real corners, a real grip limit, 47 % of the race above 240 km/h</td></tr>
   <tr><td>Race tension</td><td class="num">4.5</td><td>Was 1: the field could not finish. Now four rivals race the circuit and finish seconds apart</td></tr>
-  <tr><td>Progression</td><td class="num">2.5</td><td>Was 1 (economy inverted). Now paced; no second car yet</td></tr>
+  <tr><td>Progression</td><td class="num">3.5</td><td>Was 1. Economy paced, and now there are two cars to spend it on</td></tr>
   <tr><td>Presentation</td><td class="num">3.5</td><td>Strong art direction and real music now; geometry still thin</td></tr>
   <tr><td>Controls</td><td class="num">4</td><td>Device-verified, custom, at parity with the references</td></tr>
   <tr><td>Performance</td><td class="num">4.5</td><td>The engineering strength of the project</td></tr>
   <tr><td>Identity</td><td class="num">5</td><td>Nobody else is making a Kampala street racer; it wears it everywhere</td></tr>
-  <tr><th>Overall</th><th class="num">4.4</th><th>Was 2.3 at the start of this audit</th></tr>
+  <tr><th>Overall</th><th class="num">4.6</th><th>Was 2.3 at the start of this audit</th></tr>
 </table>
 
 <h2>7. How to re-run this audit</h2>
