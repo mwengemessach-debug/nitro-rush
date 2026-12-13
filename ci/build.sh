@@ -195,11 +195,15 @@ fi
 echo "field checks passed"
 # Pace binding gate: the field must follow the player's own best lap, not a
 # fixed fraction of the circuit, or a good driver wins by ten seconds forever.
-GODOT=./godot sh tools/pace_bind_check.sh | tail -6
-if ! GODOT=./godot sh tools/pace_bind_check.sh > /dev/null 2>&1; then
+# The script retries internally (a single simulated lap has real variance), so
+# it is run once and its exit code trusted -- running it twice, as this block
+# first did, both doubled the cost and produced two independent coin flips.
+if ! GODOT=./godot sh tools/pace_bind_check.sh > pacebind.log 2>&1; then
+  grep -E "PACE BIND|FAIL" pacebind.log | tail -8
   echo "!!! PACE BIND FAILED - the field does not follow the player - refusing to publish"
   exit 1
 fi
+grep -E "PACE BIND" pacebind.log | tail -2
 echo "pace bind checks passed"
 ./godot --headless --path . tools/mechanics_test.tscn 2>&1 | tee mech.log | tail -20
 TEST_RC=${PIPESTATUS[0]}

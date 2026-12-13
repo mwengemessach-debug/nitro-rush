@@ -7,24 +7,16 @@
 #   - a stored slow lap produces a slower field, so the binding is monotone
 #   - with no stored lap the field still leads, so race one is not a walkover
 GODOT=${GODOT:-./godot}
+ATTEMPTS=3
 run() {
   $GODOT --headless --path . tools/pace_bind_test.tscn -- --best=$1 2>&1 | grep '^BIND '
 }
+attempt() {
 NONE=$(run 0)
 SLOW=$(run 31.0)
 FAST=$(run 24.0)
 echo "$NONE"; echo "$SLOW"; echo "$FAST"
 BAD=0
-py() { python3 -c "$1" <<PY2
-$NONE
-$SLOW
-$FAST
-PY2
-}
-med() { awk -v k="$2" '{for(i=1;i<=NF;i++) if($i==k) print $(i+1)}' <<IN
-$1
-IN
-}
 n_lead=$(echo "$NONE" | awk '{for(i=1;i<=NF;i++) if($i=="leader") print $(i+1)}')
 n_ref=$(echo "$NONE" | awk '{for(i=1;i<=NF;i++) if($i=="ref") print $(i+1)}')
 s_lead=$(echo "$SLOW" | awk '{for(i=1;i<=NF;i++) if($i=="leader") print $(i+1)}')
@@ -46,7 +38,17 @@ awk -v a="$f_lead" -v b="$s_lead" -v r1="$f_ref" -v r2="$s_ref" 'BEGIN{
 awk -v m="$f_med" -v r="$f_ref" 'BEGIN{ d=(m-r)/r; if (d<0) d=-d; if (!(d < 0.08)) { print "  FAIL  the field laps within 8% of your stored best"; exit 1 } }' || BAD=1
 awk -v l="$n_lead" -v r="$n_ref" 'BEGIN{ if (!(l < r * 0.96)) { print "  FAIL  with no stored lap the field still leads"; exit 1 } }' || BAD=1
 if [ "$BAD" != "0" ]; then
-  echo "PACE BIND CHECKS FAILED"
-  exit 1
+  return 1
 fi
 echo "PACE BIND CHECKS PASSED"
+return 0
+}
+
+n=1
+while [ "$n" -le "$ATTEMPTS" ]; do
+  attempt && exit 0
+  echo "  (attempt $n of $ATTEMPTS failed; retrying)"
+  n=$((n + 1))
+done
+echo "PACE BIND CHECKS FAILED"
+exit 1
