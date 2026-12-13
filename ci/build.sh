@@ -193,6 +193,14 @@ if [ "$FIELD_BAD" != "0" ]; then
   exit 1
 fi
 echo "field checks passed"
+# Pace binding gate: the field must follow the player's own best lap, not a
+# fixed fraction of the circuit, or a good driver wins by ten seconds forever.
+GODOT=./godot sh tools/pace_bind_check.sh | tail -6
+if ! GODOT=./godot sh tools/pace_bind_check.sh > /dev/null 2>&1; then
+  echo "!!! PACE BIND FAILED - the field does not follow the player - refusing to publish"
+  exit 1
+fi
+echo "pace bind checks passed"
 ./godot --headless --path . tools/mechanics_test.tscn 2>&1 | tee mech.log | tail -20
 TEST_RC=${PIPESTATUS[0]}
 if [ "$TEST_RC" -ne 0 ]; then

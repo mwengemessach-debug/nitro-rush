@@ -115,6 +115,7 @@ class CarState extends RefCounted:
 	var stuck_t := 0.0
 	var stuck_prog := 0.0
 	var stuck_rec := 0
+	var pace_target_lap := 0.0
 	var drift_score := 0.0
 	var drift_dir := 0.0
 	var drift_best := 0.0

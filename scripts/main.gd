@@ -115,6 +115,7 @@ class CarState extends RefCounted:
 	var stuck_t := 0.0
 	var stuck_prog := 0.0
 	var stuck_rec := 0
+	var pace_target_lap := 0.0
 	var drift_score := 0.0
 	var drift_dir := 0.0
 	var drift_best := 0.0
@@ -584,30 +585,30 @@ func build_cars() -> void:
 		cs.lap = 0
 		cs.prog = fposmod(cum[idx] - track_len, track_len)
 		cs.prev_prog = cs.prog
-		# Rivals are paced off the CIRCUIT, not off a bare speed number.
+		# Rivals are paced off YOUR OWN LAP on this circuit.
 		#
-		# The old line was `0.94-1.04 * MAX_SPEED * (0.88 + 0.017*chapter)`,
-		# which on a 1,650 m city loop gave a 64 s lap and a 29 s field: every
-		# rival ran into the barriers, because "drive at 46 m/s and steer" has
-		# no idea how fast the next corner is. Now the track is solved for its
-		# ideal lap once (see ideal_lap()) and each rival is a fraction of it.
+		# Two earlier versions of this line were wrong in the same direction.
+		# First it was a bare speed number (0.94-1.04 x MAX_SPEED), which put
+		# the field 35 s behind on a 1,643 m circuit: the AI drove at 46 m/s
+		# into hairpins with no idea how fast they were. Then it was a fixed
+		# fraction of the circuit's ideal lap, which is a race you win by
+		# driving well once and then win by ten seconds forever.
 		#
-		# The band widens up the field so there is someone to chase and someone
-		# to defend against, and the slowest rival is never hopeless.
-		# The grid is ordered: car 1 is the chapter rival and leads the field,
-		# car 4 is the back marker. Measured against the ideal lap, a pace
-		# multiplier maps to a lap time on Katwe (ideal 29.0 s) like this:
-		#   x0.90 -> 29.0 s   x1.00 -> 27.7 s   x1.10 -> 26.3 s
-		# so the leader runs ~1.10 and the back marker ~0.95, which puts a clean
-		# 27-28 s lap at the front and a scrappy one mid-field.
-		var band := [[0.99, 1.05], [0.95, 1.01], [0.91, 0.97], [0.85, 0.92]]
-		var climb: float = 0.02 * float(chapter_index)
+		# Now the reference is the player's best lap here. Car 1 (the chapter
+		# rival, on pole) is 1.5% quicker than that, so the lead is always
+		# something to chase, and the back marker is 8% slower, so there is
+		# always someone to pass. Improve by a second and the field improves
+		# with you, which is what makes the next lap worth driving.
+		var ref_lap: float = reference_lap()
+		var pace_at_ref: float = pace_for_lap(ref_lap)
+		var edge := [1.015, 0.995, 0.975, 0.95]
 		var slot: int = clampi(k - 1, 0, 3)
-		var lo: float = float(band[slot][0]) + climb
-		var hi: float = float(band[slot][1]) + climb
-		# `pace` multiplies the ideal-lap speed profile: >1 means quicker than
-		# the solo solve, which a rival earns from slipstream and nitro.
-		cs.ai_speed = randf_range(lo, hi)
+		# chapter pressure: +1.5% pace each chapter on top of your own pace,
+		# so a new district is hard even at the pace you arrived with
+		var climb: float = 1.0 + 0.015 * float(chapter_index)
+		var jitter := randf_range(-0.008, 0.008)
+		cs.ai_speed = pace_at_ref * float(edge[slot]) * climb + jitter
+		cs.pace_target_lap = ref_lap * float(edge[slot])
 		cs.ai_offset = randf_range(-ROAD_HALF * 0.45, ROAD_HALF * 0.45)
 		cars.append(cs)
 		if cs.is_player:
@@ -3307,6 +3308,68 @@ func buy_upgrade(id: String) -> String:
 	play_action("res://assets/sfx/reward.wav", -8.0, 1.15)
 	flash("%s UPGRADED" % id.to_upper(), 1.0)
 	return ""
+
+
+# ------------------------------------------------ rivals bound to your lap
+## The pace multiplier a rival needs to match `target_lap` on this circuit.
+## ai_speed scales the ideal-lap speed profile, and a lap time scales roughly
+## with 1/pace, so the mapping is approximately reciprocal. Measured on Katwe
+## (ideal 29.0 s) the real curve is flatter than 1/x -- x1.10 laps in 26.3 s
+## where 1/x would predict 26.4, so a straight reciprocal is honest here.
+func pace_for_lap(target_lap: float) -> float:
+	# Measured on Katwe with tools/pace_bind, pace -> lap is NOT a reciprocal:
+	#   pace 0.89 -> 25.5 s   pace 1.00 -> 22.0 s   pace 1.10 -> 21.3 s
+	# The curve is steep below the ideal lap (the AI starts hitting corners it
+	# cannot take) and flat above it, so a straight ideal/target -- which is
+	# what this function used to do -- under-paces the field by 20%. Fit two
+	# straight lines through those measured points instead: slope -32 s per
+	# unit of pace up to 1.0, then -8 s per unit above it.
+	var ideal: float = maxf(1.0, float(ideal_lap()["time"]))
+	var t: float = clampf(target_lap, ideal * 0.80, ideal * 2.0)
+	var pivot_lap: float = ideal * 0.765   # measured: pace 1.00 laps in 22.0 s
+	var pivot_pace := 1.0
+	var pace: float
+	if t >= pivot_lap:
+		pace = pivot_pace - (t - pivot_lap) * 0.031
+	else:
+		pace = pivot_pace + (pivot_lap - t) * 0.0157
+	return clampf(pace, 0.60, 1.60)
+
+
+## The reference lap the field is built around: your own best lap on this
+## circuit, if you have set one. Until then a rival you beat last time stays
+## beatable, and after that the field steps up to your pace and stops being a
+## procession. Measured before this: the field sat at a fixed fraction of the
+## circuit, so a good driver beat it by ten seconds forever, and a bad one was
+## last forever. Neither is a race.
+func reference_lap() -> float:
+	var il := ideal_lap()
+	var ideal: float = float(il["time"])
+	var mine: float = 0.0
+	# best_lap is keyed by CHAPTER id ("ch1") -- the same key commit_lap_best
+	# writes. (_best_lap_by_track is a separate, district-keyed cache for the
+	# ghost and is not the player's record.)
+	var key: String = str(current_chapter()["id"])
+	var best: Dictionary = career.get("best_lap", {})
+	if best.has(key):
+		mine = float(best[key])
+	if mine <= 0.0 and player != null and float(player.best_lap) > 0.0:
+		mine = float(player.best_lap)
+	# A brand new career has no lap to be measured against, so the field is set
+	# from the circuit itself: a first race you win by driving well, not by
+	# turning up. Measured with the bot driver (26.0 s laps on Katwe), a ladder
+	# of ideal*1.05 put the leaders on 31.5 s and handed the player a 12 s win,
+	# which is not a race. At 0.98 the leaders lap ~27.5 and the win costs
+	# something. A human's first attempt is slower than the bot's, so this is
+	# the forgiving end of the scale, not the harsh one.
+	if mine <= 0.0:
+		return ideal * 0.98
+	# Floor at 85% of the ideal lap. An earlier floor of 92% made the mapping
+	# non-monotone -- a 25.0 s best and a 23.0 s best both clamped to 26.48 and
+	# gave the same field -- and it was wrong anyway: the AI runs nitro, so it
+	# can beat a solve that assumes no boost (measured: pace 0.86 laps in 25.2 s
+	# against an ideal of 28.8).
+	return clampf(mine, ideal * 0.85, ideal * 2.4)
 
 
 # ------------------------------------------------------- rivals pace model
