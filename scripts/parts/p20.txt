@@ -84,6 +84,12 @@ func _career_body() -> Dictionary:
 		"best_lap": career.get("best_lap", {}),
 		"takedowns": int(career.get("takedowns", 0)),
 		"drift_total": int(career.get("drift_total", 0)),
+		# The garage is part of the career, not a local cosmetic. A restore that
+		# dropped the car the player paid 220,000 for would be the worst kind of
+		# bug: silent, expensive, and only visible on a new device.
+		"paint": int(career.get("paint", 0)),
+		"chassis": int(career.get("chassis", 0)),
+		"owned_chassis": career.get("owned_chassis", [0]),
 	}
 
 
@@ -188,6 +194,10 @@ func _finish_pull(result: int, code: int, _h: PackedStringArray, body: PackedByt
 		career["best_lap"] = row.get("best_lap", career.get("best_lap", {}))
 		career["takedowns"] = int(row.get("takedowns", 0))
 		career["drift_total"] = int(row.get("drift_total", 0))
+		career["paint"] = int(row.get("paint", career.get("paint", 0)))
+		career["chassis"] = int(row.get("chassis", career.get("chassis", 0)))
+		var oc: Variant = row.get("owned_chassis", career.get("owned_chassis", [0]))
+		career["owned_chassis"] = oc if oc is Array else [0]
 		chapter_index = clampi(cloud_chapter, 0, STORY["chapters"].size() - 1)
 		career["chapter"] = chapter_index
 		save_career()

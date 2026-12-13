@@ -1,26 +1,34 @@
 extends Node
+## Screenshots the garage at a given viewport so the chassis row can be eyeballed
+## on a real phone aspect, not in a desktop window.
 var main: Node
 var f := 0
-var out := "/tmp/garage.png"
+var done := false
 func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		var s := str(a)
+		if s.begins_with("--out="):
+			out = s.split("=")[1]
 	main = load("res://scenes/main.tscn").instantiate()
 	main.set("cloud_enabled", false)
 	add_child(main)
-	for a in OS.get_cmdline_user_args():
-		if str(a).begins_with("--out="):
-			out = str(a).split("=")[1]
+	main.set("cam_override", true)
+var out := "/tmp/garage.png"
 func _process(_d: float) -> void:
 	f += 1
-	if not bool(main.get("_boot_done")):
+	if done or not bool(main.get("_boot_done")):
+		return
+	if bool(main.get("dialogue_active")):
+		main.call("advance_dialogue")
 		return
 	if f == 40:
-		main.career["money"] = 320000
-		main.career["paint"] = 2
-		main.career["upgrades"] = {"engine": 2, "tyres": 1, "nitro": 1, "weight": 1}
+		main.set("state", 4)
 		main.call("open_garage")
-		main.call("follow_camera", 0.016, true)
-	if f == 62:
+		return
+	if f == 80:
+		done = true
 		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png(out)
-		print("SHOT saved ", out)
+		var img := get_viewport().get_texture().get_image()
+		img.save_png(out)
+		print("SHOT %s %dx%d" % [out, img.get_width(), img.get_height()])
 		get_tree().quit()

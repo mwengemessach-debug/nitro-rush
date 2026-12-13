@@ -62,5 +62,46 @@ func _process(_d: float) -> void:
 		main.set("touch_map", {})
 		main.call("garage_click", (main.get("garage_rects")["paint4"] as Rect2).get_center())
 		check(int(main.career.get("paint", -1)) == 4, "tapping a swatch selects that paint")
+		# ---- the second car: it has to be buyable, persist, and DRIVE
+		# differently. A chassis that only changes the model is a skin.
+		main.career["money"] = 500000
+		main.career["owned_chassis"] = [0]
+		main.career["chassis"] = 0
+		var base_speed: float = float(main.call("top_speed"))
+		var base_grip: float = float(main.call("lat_grip"))
+		var base_turn: float = float(main.call("turn_mul"))
+		# tapping the card selects it
+		main.call("layout_garage", vp)
+		main.call("garage_click", (main.get("garage_rects")["chassis1"] as Rect2).get_center())
+		check(int(main.career.get("chassis", 0)) == 1, "tapping the vaan card selects it")
+		check(int(main.career.get("money")) == 500000 - 220000,
+			"the vaan charged 220,000 (paid %d)" % (500000 - int(main.career.get("money"))))
+		check(float(main.call("top_speed")) > base_speed * 1.03,
+			"the vaan is faster in a straight line (%.0f vs %.0f km/h)" % [
+				float(main.call("top_speed")) * 3.6, base_speed * 3.6])
+		check(float(main.call("lat_grip")) < base_grip * 0.95,
+			"the vaan has less grip (%.1f vs %.1f)" % [float(main.call("lat_grip")), base_grip])
+		check(float(main.call("turn_mul")) < base_turn,
+			"the vaan steers slower (%.2f vs %.2f)" % [float(main.call("turn_mul")), base_turn])
+		# switching back to a car you own must be free
+		var money_now := int(main.career.get("money"))
+		main.call("garage_click", (main.get("garage_rects")["chassis0"] as Rect2).get_center())
+		check(int(main.career.get("chassis", 0)) == 0 and int(main.career.get("money")) == money_now,
+			"switching back to the hatchback is free")
+		# you cannot buy what you cannot afford
+		main.career["money"] = 1000
+		main.career["owned_chassis"] = [0]
+		main.call("select_chassis", 1)
+		check(int(main.career.get("chassis", 0)) == 0, "the vaan is refused without the money")
+		# bought once, kept forever
+		main.career["money"] = 500000
+		main.call("select_chassis", 1)
+		main.career["money"] = 0
+		main.call("save_career")
+		main.career = {}
+		main.call("load_career")
+		check(int(main.career.get("chassis", 0)) == 1, "the bought car survives a reload")
+		check((main.career.get("owned_chassis", []) as Array).has(1), "ownership is recorded")
+		main.call("save_career")
 		print("GARAGE CHECKS %s" % ("PASSED" if fails.is_empty() else "FAILED"))
 		get_tree().quit(1 if fails.size() > 0 else 0)

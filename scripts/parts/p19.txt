@@ -39,6 +39,8 @@ func default_career() -> Dictionary:
 		"takedowns": 0,
 		"drift_total": 0,
 		"paint": 0,
+		"chassis": 0,
+		"owned_chassis": [0],
 	}
 
 
@@ -60,9 +62,20 @@ func load_career() -> void:
 				# JSON has one number type, so every saved count comes back as a
 				# float. Godot 4.7 stopped silently coercing those where an int
 				# is expected, and a "3.0" chapter compares wrong against ints.
-				for key: String in ["chapter", "takedowns", "drift_total", "paint"]:
+				for key: String in ["chapter", "takedowns", "drift_total", "paint", "chassis"]:
 					if career.has(key):
 						career[key] = int(career[key])
+				# Array elements round-trip as floats too, so a bought car came
+				# back as [0.0, 1.0] and chassis_owned(1) said false -- the
+				# player was charged 220,000 again for a car they already owned.
+				var oc: Variant = career.get("owned_chassis", [0])
+				if oc is Array:
+					var clean: Array = [0]
+					for v in (oc as Array):
+						clean.append(int(v))
+					career["owned_chassis"] = clean
+				else:
+					career["owned_chassis"] = [0]
 				if career.get("upgrades", {}) is Dictionary:
 					var upg: Dictionary = career["upgrades"]
 					for uk: String in upg.keys():
@@ -256,7 +269,7 @@ func corner_cap(at_prog: float) -> float:
 
 # ------------------------------------------------------------ derived stats
 func top_speed() -> float:
-	return MAX_SPEED * (1.0 + 0.05 * float(upg("engine")))
+	return MAX_SPEED * (1.0 + 0.05 * float(upg("engine"))) * float(chassis()["speed"])
 
 
 func nitro_speed_of() -> float:
@@ -267,15 +280,15 @@ func nitro_speed_of() -> float:
 ## more speed into a hairpin -- the "TYRES: steering" upgrade finally does
 ## something you can feel, not just a turn-rate multiplier.
 func lat_grip() -> float:
-	return LAT_GRIP * (1.0 + 0.06 * float(upg("tyres")))
+	return LAT_GRIP * (1.0 + 0.06 * float(upg("tyres"))) * float(chassis()["grip"])
 
 
 func accel_mul() -> float:
-	return 1.0 + 0.07 * float(upg("weight"))
+	return (1.0 + 0.07 * float(upg("weight"))) * float(chassis()["accel"])
 
 
 func turn_mul() -> float:
-	return 1.0 + 0.045 * float(upg("tyres"))
+	return (1.0 + 0.045 * float(upg("tyres"))) * float(chassis()["turn"])
 
 
 func nitro_drain_mul() -> float:
@@ -650,6 +663,72 @@ func bank_drift(p: CarState) -> void:
 	p.drift_score = 0.0
 
 
+# ------------------------------------------------------------- the chassis
+## Two cars, and the choice is real. The hatchback is the hero the story puts
+## you in: light, agile, forgiving. The vaan is a heavier, faster machine with
+## slower steering and less grip, bought once and then kept -- it is the reward
+## the 7-chapter story was missing, and the reason to spend prize money on
+## something other than a fourth engine tier.
+##
+## `speed` and `accel` multiply the player's own top speed and acceleration,
+## `grip` and `turn` multiply cornering grip and steering rate. Rivals are
+## unaffected: they race their own cars.
+const CHASSIS := [
+	{"id": "hero", "name": "BRAVO'S HATCHBACK", "cost": 0,
+		"speed": 1.00, "accel": 1.00, "grip": 1.00, "turn": 1.00,
+		"blurb": "Light and forgiving. The car that got you here."},
+	{"id": "vaan", "name": "KAMPALA VAAN", "cost": 220000,
+		"speed": 1.11, "accel": 0.93, "grip": 0.94, "turn": 0.90,
+		"blurb": "More top end, less stick. Faster on the open road."},
+]
+
+
+func chassis_index() -> int:
+	return clampi(int(career.get("chassis", 0)), 0, CHASSIS.size() - 1)
+
+
+func chassis() -> Dictionary:
+	return CHASSIS[chassis_index()]
+
+
+func chassis_owned(i: int) -> bool:
+	var owned: Array = career.get("owned_chassis", [0])
+	for v in owned:
+		if int(v) == i:
+			return true
+	return false
+
+
+func chassis_cost(i: int) -> int:
+	if i < 0 or i >= CHASSIS.size():
+		return -1
+	if chassis_owned(i) or i == chassis_index():
+		return -1
+	return int(CHASSIS[i]["cost"])
+
+
+func select_chassis(i: int) -> void:
+	if i < 0 or i >= CHASSIS.size() or i == chassis_index():
+		return
+	var cost := chassis_cost(i)
+	if cost > 0 and money() < cost:
+		garage_msg("NOT ENOUGH FOR THE %s" % str(CHASSIS[i]["name"]))
+		play_action("res://assets/sfx/countdown_beep.wav", -14.0, 0.7)
+		return
+	if cost > 0:
+		career["money"] = money() - cost
+		var owned: Array = career.get("owned_chassis", [0])
+		owned.append(i)
+		career["owned_chassis"] = owned
+		garage_msg("BOUGHT THE %s" % str(CHASSIS[i]["name"]))
+		play_action("res://assets/sfx/reward.wav", -8.0, 1.05)
+	career["chassis"] = i
+	save_career()
+	# the body changes, so the car has to be rebuilt -- but only the player's,
+	# and only between races, which is exactly where the garage sits
+	build_cars()
+
+
 # ------------------------------------------------------------ paint shop
 ## Six paints, and the choice lives in the career save so it survives a
 ## reinstall and reaches the cloud save like every other career field. The
@@ -1017,18 +1096,35 @@ func close_garage() -> void:
 
 func layout_garage(vp: Vector2) -> void:
 	garage_rects.clear()
-	var s := minf(vp.x, vp.y) / 720.0
+	# Same scale the painter uses. This was min(w,h)/720 while draw_garage used
+	# h/720, so on a portrait phone every label was drawn 78% larger than the
+	# box laid out for it and the whole screen overlapped itself -- the chassis
+	# row just made it obvious. Layout and paint must share one number.
+	var s := vp.y / 720.0
 	# Everything has to fit between the header and the footer, so row height is
 	# derived from the space that is actually left. Fixed 84*s rows pushed the
 	# RACE button off the bottom of a 2340x1080 phone.
-	var top := vp.y * 0.30
-	var budget := vp.y - top - 150.0 * s
-	var row_h := clampf((budget - 150.0 * s) / float(UPGRADES.size()) - 12.0 * s, 46.0 * s, 78.0 * s)
+	var top := vp.y * 0.27
+	# Reserve the tail of the screen for the car row, the paint row and the RACE
+	# button BEFORE sizing the upgrade rows: adding the chassis row pushed RACE
+	# off the bottom of a 720-high screen, which the garage gate caught.
+	var tail := 210.0 * s + 54.0 * s
+	var budget := vp.y - top - 150.0 * s - tail
+	var row_h := clampf(budget / float(UPGRADES.size()) - 10.0 * s, 44.0 * s, 74.0 * s)
 	var wide := minf(600.0 * s, vp.x * 0.86)
 	for i in UPGRADES.size():
 		garage_rects["up%d" % i] = Rect2(vp.x * 0.5 - wide * 0.5,
-			top + float(i) * (row_h + 12.0 * s), wide, row_h)
-	var after := top + float(UPGRADES.size()) * (row_h + 12.0 * s)
+			top + float(i) * (row_h + 10.0 * s), wide, row_h)
+	var after := top + float(UPGRADES.size()) * (row_h + 10.0 * s)
+	# chassis chooser sits between the upgrades and the paint: one row, two
+	# cards, each naming the car and what it costs
+	var card_w := minf(280.0 * s, (wide - 16.0 * s) * 0.5)
+	for i in CHASSIS.size():
+		garage_rects["chassis%d" % i] = Rect2(
+			vp.x * 0.5 - (card_w * float(CHASSIS.size()) + 16.0 * s) * 0.5
+				+ float(i) * (card_w + 16.0 * s),
+			after + 20.0 * s, card_w, 52.0 * s)
+	after += 52.0 * s + 40.0 * s
 	var sw := minf(64.0 * s, (wide - 50.0 * s) / 6.0)
 	var gapx := 10.0 * s
 	var run := sw * 6.0 + gapx * 5.0
@@ -1037,7 +1133,8 @@ func layout_garage(vp: Vector2) -> void:
 			vp.x * 0.5 - run * 0.5 + float(i) * (sw + gapx),
 			after + 34.0 * s, sw, sw)
 	garage_rects["go"] = Rect2(vp.x * 0.5 - minf(220.0 * s, vp.x * 0.42),
-		after + 34.0 * s + sw + 14.0 * s, minf(440.0 * s, vp.x * 0.84), 62.0 * s)
+		minf(after + 30.0 * s + sw + 12.0 * s, vp.y - 74.0 * s),
+		minf(440.0 * s, vp.x * 0.84), 62.0 * s)
 
 
 func draw_garage(c: Control) -> void:
@@ -1111,7 +1208,7 @@ func draw_garage(c: Control) -> void:
 		c.draw_string(f, r.position + Vector2(16.0 * s, r.size.y - 10.0 * s), str(row["desc"]),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, int(13.0 * s), Color(1, 1, 1, 0.5))
 		for k in mx:
-			var pr := Rect2(r.position + Vector2(190.0 * s + float(k) * 26.0 * s, 22.0 * s), Vector2(18.0 * s, 18.0 * s))
+			var pr := Rect2(r.position + Vector2(150.0 * s + float(k) * 24.0 * s, 24.0 * s), Vector2(18.0 * s, 18.0 * s))
 			var on := k < lvl
 			c.draw_rect(pr, Color(0.35, 1.0, 0.6) if on else Color(1, 1, 1, 0.18))
 		var cost := upg_cost(id)
@@ -1119,8 +1216,58 @@ func draw_garage(c: Control) -> void:
 		var col := Color(1, 1, 1, 0.35)
 		if cost >= 0:
 			col = Color(0.35, 1.0, 0.55) if money() >= cost else Color(1.0, 0.45, 0.45)
-		c.draw_string(f, r.position + Vector2(r.size.x - 210.0 * s, 42.0 * s), label,
-			HORIZONTAL_ALIGNMENT_RIGHT, 190.0 * s, int(19.0 * s), col)
+		# The price gets its own column to the RIGHT of the upgrade pips, and the
+		# font shrinks until it fits there. On a 720-wide portrait screen the
+		# pips and a 9-character money string overlapped, which read as a
+		# rendering bug rather than a price. Measured, not guessed:
+		# format_money() is "UGX 175,000" -- eleven glyphs.
+		var price_w := r.size.x * 0.38
+		var px := float(r.size.x) - price_w - 16.0 * s
+		var pf := int(19.0 * s)
+		while pf > 10 and f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, pf).x > price_w:
+			pf -= 1
+		c.draw_string(f, r.position + Vector2(px, 40.0 * s), label,
+			HORIZONTAL_ALIGNMENT_RIGHT, price_w, pf, col)
+	# ---- chassis chooser
+	var c0: Rect2 = garage_rects["chassis0"]
+	c.draw_string(f, Vector2(vp.x * 0.5 - 300.0 * s, c0.position.y - 8.0 * s),
+		"CAR", HORIZONTAL_ALIGNMENT_CENTER, 600.0 * s, int(15.0 * s),
+		Color(1, 1, 1, 0.55))
+	for i in CHASSIS.size():
+		var cr2: Rect2 = garage_rects["chassis%d" % i]
+		var picked: bool = i == chassis_index()
+		var owned := chassis_owned(i)
+		var cost := chassis_cost(i)
+		var tint: Color = Color(0.10, 0.12, 0.18, 0.95)
+		if picked:
+			tint = Color(0.12, 0.30, 0.20, 0.98)
+		c.draw_rect(cr2, tint)
+		var edge := Color(1, 1, 1, 0.95) if picked else Color(1, 1, 1, 0.18)
+		c.draw_rect(cr2, edge, false, 2.5 * s if picked else 1.5 * s)
+		# "BRAVO'S HATCHBACK" is 17 glyphs and ran to the very edge of its card
+		# (and past it at portrait scale). Shrink to fit rather than clip.
+		var nm: String = str(CHASSIS[i]["name"])
+		var nf := int(16.0 * s)
+		while nf > 9 and f.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, nf).x > cr2.size.x - 12.0 * s:
+			nf -= 1
+		c.draw_string(f, cr2.position + Vector2(0, 24.0 * s), nm,
+			HORIZONTAL_ALIGNMENT_CENTER, cr2.size.x, nf,
+			Color(0.95, 0.98, 1.0) if picked else Color(0.75, 0.80, 0.88))
+		var sub := "DRIVING"
+		var subcol := Color(0.45, 1.0, 0.6)
+		if not picked:
+			if owned:
+				sub = "TAP TO DRIVE"
+				subcol = Color(0.7, 0.85, 1.0)
+			elif cost > 0:
+				sub = format_money(cost)
+				subcol = Color(0.35, 1.0, 0.55) if money() >= cost else Color(1.0, 0.45, 0.45)
+		c.draw_string(f, cr2.position + Vector2(0, 44.0 * s), sub,
+			HORIZONTAL_ALIGNMENT_CENTER, cr2.size.x, int(14.0 * s), subcol)
+	# the chosen car's character, in one line under the row
+	c.draw_string(f, Vector2(vp.x * 0.5 - 320.0 * s, c0.position.y + c0.size.y + 16.0 * s),
+		str(chassis()["blurb"]), HORIZONTAL_ALIGNMENT_CENTER, 640.0 * s,
+		int(13.0 * s), Color(1, 1, 1, 0.45))
 	# ---- paint shop row
 	var first_paint: Rect2 = garage_rects["paint0"]
 	c.draw_string(f, Vector2(vp.x * 0.5 - 300.0 * s, first_paint.position.y - 10.0 * s),
@@ -1156,6 +1303,10 @@ func garage_click(pos: Vector2) -> void:
 	if garage_rects.get("go", Rect2()).has_point(pos):
 		close_garage()
 		return
+	for i in CHASSIS.size():
+		if (garage_rects.get("chassis%d" % i, Rect2()) as Rect2).has_point(pos):
+			select_chassis(i)
+			return
 	for i in PAINTS.size():
 		if (garage_rects["paint%d" % i] as Rect2).has_point(pos):
 			select_paint(i)
